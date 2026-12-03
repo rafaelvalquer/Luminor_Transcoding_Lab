@@ -12,9 +12,9 @@ import subprocess
 import uuid
 
 if __package__:
-    from .compiler_matrix import PULSE_FAMILIES
+    from .compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES
 else:
-    from compiler_matrix import PULSE_FAMILIES
+    from compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -86,9 +86,16 @@ def cases(group, machine):
             'baseline': ('lab-baseline', 'baseline'),
             'baseline-native': ('lab-native', 'baseline'),
             'baseline-lto': ('lab-lto', 'baseline'),
+            'baseline-o3': ('lab-baseline-o3', 'baseline'),
+            'baseline-native-control': ('lab-baseline-native', 'baseline'),
+            'baseline-lto-control': ('lab-baseline-lto', 'baseline'),
+            'baseline-native-lto': ('lab-baseline-native-lto', 'baseline'),
+            'baseline-pgo': ('lab-baseline-pgo', 'baseline'),
+            'baseline-pgo-lto': ('lab-baseline-pgo-lto', 'baseline'),
             'scalar': ('lab-candidate', 'scalar'),
             'scalar-o3-control': ('lab-candidate-o3', 'scalar'),
             'scalar-static': ('lab-scalar-static-o3', 'scalar'),
+            'pitch-static-native-lto': ('lab-pitch-static-native-lto', 'avx2-pitch'),
             'phi-hoist': ('lab-phi-hoist-o3', 'scalar'),
             'fixed-wrap': ('lab-fixed-wrap-o3', 'baseline'),
             'phi-fused': ('lab-phi-fused-o3', 'baseline'),
@@ -99,7 +106,9 @@ def cases(group, machine):
             'combined-native-lto': ('lab-candidate-native-lto', 'avx2-combined'),
         }
         pulse_cases = [f'{family}-native-lto' for family in PULSE_FAMILIES]
-        pairs.update({case: (f'lab-{case}', 'baseline') for case in pulse_cases})
+        pitch_lto = [f'{family}-native-lto' for family in PITCH_PARALLEL_FAMILIES]
+        pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
+        pairs.update({case: (f'lab-{case}', 'baseline') for case in pulse_cases + pitch_lto + pitch_pgo})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -110,7 +119,12 @@ def cases(group, machine):
                    ('combined', 'combined-static'),
                    ('baseline-lto', 'combined-native-lto')]
                 + [(control, case) for control in ('baseline-lto', 'fixed-wrap-native-lto')
-                   for case in pulse_cases])
+                   for case in pulse_cases + pitch_lto]
+                + [('pitch-static-native-lto', case) for case in pitch_lto]
+                + [('baseline-o3', f'baseline-{variant}') for variant in
+                   ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
+                + [('baseline-native-lto', case) for case in pitch_lto]
+                + [('baseline-pgo-lto', case) for case in pitch_pgo])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
                'smt-fixed-total': {'calls': 200, 'workers': 2, 'affinity': 'smt'},
@@ -154,8 +168,13 @@ def main():
         if unknown:
             parser.error(f'Unknown or unsupported cases: {", ".join(sorted(unknown))}')
         configs = {name: configs[name] for name in args.case}
+    instructions = set(machine.get('instructions', []))
+    unavailable_isa = {name for name in configs if name.startswith('pitch-parallel-') and (
+        (name.startswith('pitch-parallel-avx2-') and not machine['avx2']) or
+        (not name.startswith('pitch-parallel-avx2-') and not
+         {'avx512f', 'avx512bw', 'avx512vl'} <= instructions))}
     available = {name: conf for name, conf in configs.items()
-                 if binary(conf.get('binary', 'lab-baseline')).is_file()}
+                 if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     run_id = stamp + '-' + uuid.uuid4().hex[:8]
     directory = args.output / args.environment / (args.group + '-' + run_id)
@@ -172,6 +191,7 @@ def main():
     manifest = {'group': args.group, 'seed': args.seed, 'environment': args.environment, 'machine': machine,
                 **provenance,
                 'skipped': sorted(configs.keys() - available.keys()),
+                'unavailable_isa': sorted(unavailable_isa),
                 'binaries': {exe: digest(binary(exe)) for exe in
                              sorted({v.get('binary', 'lab-baseline') for v in available.values()})}}
     if args.wav:

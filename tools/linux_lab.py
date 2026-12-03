@@ -14,9 +14,11 @@ import sys
 from uuid import uuid4
 
 if __package__:
-    from .compiler_matrix import FIXED_WRAP_FAMILIES
+    from .compiler_matrix import UBSAN_FAMILIES
+    from .measure_research import cases as research_cases
 else:
-    from compiler_matrix import FIXED_WRAP_FAMILIES
+    from compiler_matrix import UBSAN_FAMILIES
+    from measure_research import cases as research_cases
 
 VALIDATION_TARGETS = (
     "lab-baseline", "lab-candidate", "lab-profile", "lab-candidate-profile",
@@ -190,11 +192,36 @@ def run_matrix(args, source, output, cc, cxx, env):
     if args.training_wav:
         flags.extend(["--training-wav", str(args.training_wav)])
     if args.sanitizers:
-        if not args.family or set(args.family) - set(FIXED_WRAP_FAMILIES):
+        if not args.family or set(args.family) - set(UBSAN_FAMILIES):
             raise ValueError("--matrix --sanitizers requires fixed-wrap-derived families")
         flags.append("--fixed-wrap-ubsan")
     try:
         record(["python3", "tools/compiler_matrix.py", *flags], output / "compiler-matrix.log", env=env)
+        if args.matrix_benchmark:
+            build = work / "build"
+            record(["cmake", "--build", str(build), "--target", "lab-baseline", "--parallel", str(args.jobs)],
+                   output / "matrix-benchmark-runner.log", env=env)
+            command = ["python3", "tools/measure_research.py", "compiler", "--build-dir", str(build),
+                       "--environment", args.environment, "--output", str(output),
+                       "--repeat", str(args.matrix_benchmark), "--seconds", "2"]
+            if args.source_metadata:
+                command.extend(["--source-metadata", str(args.source_metadata)])
+            manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+            available, _ = research_cases("compiler", {})
+            selected = []
+            for key, result in manifest["validation"].items():
+                kind, mode = key.split("/", 1)
+                if not result.get("passed") or mode != "baseline" or not result.get("pitch_simd_executed", True):
+                    continue
+                if kind == "baseline-native" or kind == "baseline-lto":
+                    kind += "-control"
+                if kind in available:
+                    selected.append(kind)
+            if not selected:
+                raise ValueError("No validated builds match the paired compiler benchmark")
+            for case in selected:
+                command.extend(["--case", case])
+            record(command, output / "matrix-benchmark.log", env=env)
     finally:
         if work.is_dir():
             artifacts = output / "matrix"
@@ -223,7 +250,7 @@ def run(args, output):
 
     if args.itu_archive:
         families = tuple(dict.fromkeys(["fixed-wrap", *(args.family or ["phi-fused"])]))
-        if set(families) - set(FIXED_WRAP_FAMILIES):
+        if set(families) - set(UBSAN_FAMILIES):
             raise ValueError("Annex A screening requires fixed-wrap-derived families")
         variants = args.variant or ["o3"]
         if len(variants) != 1 or variants[0] not in ("o3", "native-lto"):
@@ -380,11 +407,15 @@ def main():
     parser.add_argument("--family", action="append", default=[])
     parser.add_argument("--variant", action="append", default=[])
     parser.add_argument("--train-seconds", type=int, default=3)
+    parser.add_argument("--matrix-benchmark", type=int, default=0, metavar="REPEATS",
+                        help="measure validated baseline configurations after compiling the matrix")
     parser.add_argument("--source-metadata", type=lambda value: Path(value).resolve())
     parser.add_argument("--training-wav", type=lambda value: Path(value).resolve())
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.matrix_benchmark and (not args.matrix or args.matrix_benchmark < 0):
+        parser.error("--matrix-benchmark requires --matrix and a positive repetition count")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     discover(output / "environment-before.json")

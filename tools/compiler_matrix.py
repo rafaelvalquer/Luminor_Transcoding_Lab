@@ -19,6 +19,8 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined")
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)
+PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "vl128", "vl256", "bw512"))
+UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
     "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto"),
@@ -26,7 +28,7 @@ FAMILIES = {
     "pitch-static": ("avx2-pitch",),
     "combined-static": ("avx2-combined",),
     "phi-hoist": ("scalar",),
-    **{family: ("baseline",) for family in FIXED_WRAP_FAMILIES},
+    **{family: ("baseline",) for family in UBSAN_FAMILIES},
 }
 VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -175,6 +177,9 @@ class MatrixRun:
             passed = data == ref
             result = {"passed": passed, "sha256": digest(data), "trace_frames": trace_counts(data),
                       "runner_sha256": runner_sha256}
+            for family in PITCH_PARALLEL_FAMILIES:
+                if kind.startswith(family + "-"):
+                    result["pitch_simd_executed"] = family.removeprefix("pitch-parallel-") in self.manifest["pitch_kernels"]
             if passed:
                 trace.unlink()
             else:
@@ -215,6 +220,8 @@ class MatrixRun:
                     reason = "Phi ablation is O3 only"
                 elif family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto"):
                     reason = "Fixed-width ablations support O3 and Native+LTO"
+                elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "native-lto", "pgo-lto"):
+                    reason = "Pitch Candidate Parallel supports O3, Native+LTO and PGO+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
                 elif variant.endswith("lto") and support["ipo"] not in ("ON", "TRUE", "YES", "1"):
@@ -237,6 +244,12 @@ class MatrixRun:
         if any(kind.startswith(("pulse-top2-", "pulse-combined-")) for kind, _, _ in entries):
             self.compile("build-pulse-top2-edges", "pulse-top2-test")
             self.run("test-pulse-top2-edges", self.executable("pulse-top2-test"))
+        if any(kind.startswith("pitch-parallel-") for kind, _, _ in entries):
+            self.compile("build-pitch-parallel-edges", "pitch-parallel-test")
+            checks = self.run("test-pitch-parallel-edges", self.executable("pitch-parallel-test"))
+            self.manifest["pitch_kernels"] = [line.split()[1].rstrip(":") for line in
+                                                checks.read_text(encoding="utf-8").splitlines()
+                                                if line.startswith("PASS ")]
         for kind, modes, pgo in entries:
             if not pgo:
                 self.validate(kind, modes, ref)
@@ -279,7 +292,7 @@ def main():
     args = parser.parse_args()
     if args.train_seconds > 3600:
         parser.error("--train-seconds must be at most 3600")
-    if args.fixed_wrap_ubsan and not set(FIXED_WRAP_FAMILIES).intersection(args.family or []):
+    if args.fixed_wrap_ubsan and not set(UBSAN_FAMILIES).intersection(args.family or []):
         parser.error("--fixed-wrap-ubsan requires a fixed-wrap-derived family")
     try:
         run = MatrixRun(args)

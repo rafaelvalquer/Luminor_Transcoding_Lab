@@ -239,6 +239,23 @@ def make_fixed_wrap(base, tree):
     source = add_fused_phi(path.read_text(encoding='utf-8'))
     source = add_pulse_top_two(source)
     path.write_text(hoist_fixed_track_energy(source, row_access=True), encoding='utf-8')
+    path = tree / 'src' / 'findOpenLoopPitchDelay.c'
+    source = path.read_text(encoding='utf-8')
+    source = '''#ifdef LUM_PITCH_PARALLEL
+#include "pitch_candidate_parallel.h"
+#endif
+''' + source
+    anchor = '\tword32_t correlationMax = MININT32;'
+    source = replace(source, anchor, anchor + '''
+#ifdef LUM_PITCH_PARALLEL
+#ifdef LUM_PITCH_WIDE
+\tif (pitch_has_avx512())
+#else
+\tif (__builtin_cpu_supports("avx2"))
+#endif
+\t\treturn LUM_PITCH_PARALLEL(index, inputSignal, rangeOpen, rangeClose, step);
+#endif''')
+    path.write_text(source, encoding='utf-8')
 
 def main():
     V.mkdir(exist_ok=True); base=V/'bcg729-baseline'; candidate=V/'bcg729-candidate'; archive=V/'bcg729.zip'

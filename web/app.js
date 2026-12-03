@@ -323,7 +323,7 @@ function renderTopology(info) {
             + ' CPUs lógicas · AVX2 ' + (machine.avx2 ? 'sim' : 'não')
             + ' · validação: ' + machine.validation.status);
         text('platform', machine.os?.split('-')[0] || 'LOCAL');
-        text('version', machine.version ? 'v' + machine.version : 'v0.3');
+        text('version', machine.version ? 'v' + machine.version : 'v0.4');
         text('ready', machine.build_ready ? 'ENGINE READY' : 'BUILD NECESSÁRIO');
         $('ready').classList.toggle('good', machine.build_ready);
         form.workers.max = Math.min(64, machine.logical_cpus);

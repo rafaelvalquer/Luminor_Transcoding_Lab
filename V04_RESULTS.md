@@ -6,6 +6,10 @@ O Pulse Pairs Fused reduziu em **4,92%** a CPU por quadro de codificação no Xe
 
 O bcg729 original segue como B1. A avaliação da fundida inclui ainda codificação e decodificação simultâneas, os dois workers SMT e a capacidade em tempo real. A combinação de Phi indexada e correlação alvo–impulso AVX2 é a candidata adicional mais forte da triagem Ryzen em codificação.
 
+## Decisão da versão 0.4.0
+
+A versão publica as variantes como experimentos opt-in e mantém o bcg729 LTO portátil como B1. A promoção a B2 depende de completar a medição bidirecional e confirmar a capacidade em tempo real. O escopo da publicação é o laboratório, com o SBC seguindo na configuração atual.
+
 ## Código e hipóteses
 
 O Fixed Codebook decide as posições de quatro pulsos pelo produto cruzado entre os quadrados das correlações e as energias. A v0.4 preserva a ordem de candidatos, o tratamento de energias não positivas e os empates estritos da implementação de referência. A [auditoria inicial](V04_FIXED_CODEBOOK_AUDIT.md) detalha os 820 produtos alvo–impulso, os 640 produtos nos prefixos Phi fora da diagonal, os 64 pares iniciais e as 256 combinações da etapa final.
@@ -69,6 +73,8 @@ Phi percorre diagonais com dependência de prefixo, o que torna a organização 
 No modelo Cascade Lake do LLVM MCA, o filtro isolado de oito pares exigiu 6 ciclos com AVX2 e 5 com uma sequência hipotética AVX-512F. Essa diferença isolada representa cerca de 0,13% do orçamento nominal de um quadro mesmo se ocorrer nas 64 linhas possíveis. Os resultados reais com outras larguras no pitch aparecem no [EXP-057](experiments/EXP-057.md). A variante combinada merece triagem no Xeon com o mesmo LTO e o mesmo corpus, seguida de confirmação prolongada apenas se superar a fundida.
 
 ## Evidências preservadas
+
+- [JSON e CSV incluídos na versão 0.4.0](experiments/evidence/v0.4-results.zip), com a série Xeon de codificação completa, os cinco primeiros pares bidirecionais e os ensaios Ryzen e de integridade.
 
 - Campanha Xeon em `results/aws-intel-8259cl/run-20261203T191843Z-28b4518a/`.
 - Triagem original e testes de capacidade em `results/aws-intel-8259cl/run-20261203T152121Z-c9d4a46a/`.

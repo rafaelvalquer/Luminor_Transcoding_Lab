@@ -1,4 +1,4 @@
-"""Run ordered v0.3 controls and save raw records, paired summaries, and manifests."""
+"""Run paired research comparisons and save raw records, summaries, and manifests."""
 import argparse
 import csv
 from datetime import datetime, timezone
@@ -291,7 +291,7 @@ def main():
                 engine = name if args.group == 'compiler' else config['backend']
                 record = {'id': run_id + '-' + trial_id,
                           'run_id': run_id if args.group == 'compiler' else run_id + '-' + name,
-                          'timestamp': timestamp, 'version': '0.3.0', 'environment': args.environment,
+                          'timestamp': timestamp, 'version': '0.4.0', 'environment': args.environment,
                           'suite_id': run_id, 'engine': engine, 'preset_name': name,
                           'calls': config['calls'], 'repeat': rep, 'config': config, 'machine': machine,
                           'metrics': metrics, 'commit': manifest['commit'], 'build_sha256': manifest['binaries'][exe]}

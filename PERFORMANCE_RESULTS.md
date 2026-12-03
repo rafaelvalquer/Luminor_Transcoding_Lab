@@ -1,5 +1,7 @@
 # Resultados medidos
 
+O [relatório da v0.4](V04_RESULTS.md) registra a campanha prolongada de Pulse Pairs Fused no Xeon, as ablações do Fixed Codebook e a comparação no Ryzen.
+
 ## Pipeline e scheduler no Windows
 
 Baseline no Ryzen 9 5950X com um worker físico, 200 chamadas configuradas, corpus sintético PCMA, ptime de 20 ms, medição de dois segundos e um segundo de aquecimento. Cada cenário teve três repetições. Os controles de codec puro mantêm um único estado ativo por sentido.

@@ -1,5 +1,5 @@
 """Versioned test presets. All values are editable in UI before execution."""
-VERSION='0.3.0'
+VERSION='0.4.0'
 BASE={'calls':200,'workers':1,'seconds':30,'warmup':5,'ptime':20,'batch':8,'seed':174,'repeat':3,'mode':'throughput','law':'pcma','traffic':'aligned','audio':'synthetic','direction':'encode','affinity':True,'sweep':False,'profile':False}
 CORE=['baseline','scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
 BATCH=['baseline','avx2-multi','avx2-multi-fast','avx2-combined-multi','avx2-auto']

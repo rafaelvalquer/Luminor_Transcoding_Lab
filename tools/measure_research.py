@@ -12,9 +12,9 @@ import subprocess
 import uuid
 
 if __package__:
-    from .compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES
+    from .compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
 else:
-    from compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES
+    from compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -118,10 +118,12 @@ def cases(group, machine):
             'combined-native-lto': ('lab-candidate-native-lto', 'avx2-combined'),
         }
         pulse_cases = [f'{family}-native-lto' for family in PULSE_FAMILIES]
+        pulse_portable = [f'{family}-lto' for family in PULSE_PAIRS_FAMILIES]
         pitch_lto = [f'{family}-native-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_portable = [f'{family}-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
-        pairs.update({case: (f'lab-{case}', 'baseline') for case in pulse_cases + pitch_lto + pitch_portable + pitch_pgo})
+        pairs.update({case: (f'lab-{case}', 'baseline') for case in
+                      pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -142,6 +144,10 @@ def cases(group, machine):
                 + [('baseline-lto-control', 'fixed-wrap-lto'),
                    ('pitch-parallel-avx2-lto', 'pitch-parallel-avx2-madd-lto')]
                 + [('pulse-combined-native-lto', 'pulse-pairs-avx2-native-lto')]
+                + [(control, case) for control in ('baseline-lto-control', 'fixed-wrap-lto')
+                   for case in pulse_portable]
+                + [(f'pulse-pairs-{left}-{variant}', f'pulse-pairs-{right}-{variant}')
+                   for variant in ('lto', 'native-lto') for left, right in (('avx2', 'fused'), ('fused', 'direct'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
@@ -196,7 +202,7 @@ def main():
         (not name.startswith('pitch-parallel-avx2-') and not
          {'avx512f', 'avx512bw', 'avx512vl'} <= instructions))}
     if not machine['avx2']:
-        unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-avx2-'))
+        unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')

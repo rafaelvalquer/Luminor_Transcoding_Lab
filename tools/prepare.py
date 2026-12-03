@@ -168,7 +168,14 @@ def add_fused_phi(source):
 #ifdef LUM_PHI_FUSED
 #include "fused_phi.h"
 _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subframe");
+#endif
+#ifdef LUM_PULSE_PAIRS_DIRECT
+#define LUM_PHI_BLOCK_PARAMETER , word32_t (*track_blocks)[8][8]
+#else
+#define LUM_PHI_BLOCK_PARAMETER
 #endif''')
+    signature = 'void computeImpulseResponseCorrelationMatrix(word16_t impulseResponse[], word16_t correlationSignal[], int correlationSignalSign[], word32_t Phi[L_SUBFRAME][L_SUBFRAME])'
+    source = replace(source, signature, signature[:-1] + ' LUM_PHI_BLOCK_PARAMETER)', 2)
     for line in ('\tint correlationSignalSignInv[L_SUBFRAME];',
                  '\t\t\tcorrelationSignalSignInv[i] = -1;',
                  '\t\t\tcorrelationSignalSignInv[i] = 1;'):
@@ -178,7 +185,9 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
     source = replace(source, diagonal_start, '#ifndef LUM_PHI_FUSED\n' + diagonal_start)
     source = replace(source, normalize_start, '#endif\n' + normalize_start)
     sign_start = '\t/* modify the signs according to eq56 */'
-    source = replace(source, sign_start, '''#ifdef LUM_PHI_FUSED
+    source = replace(source, sign_start, '''#ifdef LUM_PULSE_PAIRS_DIRECT
+\tlum_fused_phi_with_blocks(impulseResponse, correlationSignalSign, PhiScaling, Phi, track_blocks);
+#elif defined(LUM_PHI_FUSED)
 \tlum_fused_phi_diagonals(impulseResponse, correlationSignalSign, PhiScaling, Phi);
 #else
 ''' + sign_start)
@@ -276,11 +285,18 @@ def make_fixed_wrap(base, tree):
 #endif
 ''' + source
     anchor = '\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi);'
-    source = replace(source, anchor, anchor + '''
-#ifdef LUM_PULSE_PAIRS
+    source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS
 \tconst int use_pulse_pairs = __builtin_cpu_supports("avx2");
 \tword32_t track_blocks[2][8][8];
+#endif
+#ifdef LUM_PULSE_PAIRS_DIRECT
+\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi,
+\t                                        use_pulse_pairs ? track_blocks : 0);
+#else
+''' + anchor + '''
+#ifdef LUM_PULSE_PAIRS
 \tif (use_pulse_pairs) lum_pack_pulse_tracks(Phi, track_blocks);
+#endif
 #endif''')
     anchor = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) { /* test the 8 possibilities for m0 track */'
     source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS

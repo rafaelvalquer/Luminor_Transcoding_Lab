@@ -1,6 +1,7 @@
 #include "fused_phi.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int32_t expected(const int16_t *impulse, const int *sign, int row, int column, unsigned scale) {
     if (row == column) return row + 1;
@@ -37,8 +38,26 @@ int main(void) {
         }
         for (unsigned scale = 0; scale <= 4; ++scale) {
             int32_t phi[LUM_PHI_SIZE][LUM_PHI_SIZE] = {{0}};
-            for (int k = 0; k < LUM_PHI_SIZE; ++k) phi[k][k] = k + 1;
+            int32_t with_blocks[LUM_PHI_SIZE][LUM_PHI_SIZE] = {{0}};
+            int32_t blocks[2][LUM_PHI_TRACK_LENGTH][LUM_PHI_TRACK_LENGTH];
+            for (int k = 0; k < LUM_PHI_SIZE; ++k) phi[k][k] = with_blocks[k][k] = k + 1;
+            for (int t = 0; t < 2; ++t)
+                for (int r = 0; r < LUM_PHI_TRACK_LENGTH; ++r)
+                    for (int c = 0; c < LUM_PHI_TRACK_LENGTH; ++c) blocks[t][r][c] = INT32_MAX;
             lum_fused_phi_diagonals(impulse, sign, scale, phi);
+            lum_fused_phi_with_blocks(impulse, sign, scale, with_blocks, blocks);
+            if (memcmp(phi, with_blocks, sizeof(phi))) {
+                fprintf(stderr, "Direct block generation changed Phi at vector %d, scale %u\n", sample, scale);
+                return 1;
+            }
+            for (int t = 0; t < 2; ++t)
+                for (int r = 0; r < LUM_PHI_TRACK_LENGTH; ++r)
+                    for (int c = 0; c < LUM_PHI_TRACK_LENGTH; ++c)
+                        if (blocks[t][r][c] != phi[t + 5*r][t + 1 + 5*c]) {
+                            fprintf(stderr, "Block %d differs at vector %d, scale %u, entry (%d,%d)\n",
+                                    t, sample, scale, r, c);
+                            return 1;
+                        }
             for (int row = 0; row < LUM_PHI_SIZE; ++row)
                 for (int col = 0; col < LUM_PHI_SIZE; ++col)
                     if (phi[row][col] != expected(impulse, sign, row, col, scale)) {
@@ -47,6 +66,6 @@ int main(void) {
                     }
         }
     }
-    puts("PASS fused Phi against direct fixed-width correlation");
+    puts("PASS fused Phi and 163840 direct block cells against fixed-width correlation");
     return 0;
 }

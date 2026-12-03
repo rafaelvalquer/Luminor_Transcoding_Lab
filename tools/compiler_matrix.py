@@ -1,0 +1,269 @@
+"""Build and byte-validate the opt-in compiler matrix on the current host."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import uuid
+import wave
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FAMILIES = {
+    "baseline": ("baseline",),
+    "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto"),
+    "scalar-static": ("scalar",),
+    "pitch-static": ("avx2-pitch",),
+    "combined-static": ("avx2-combined",),
+    "phi-hoist": ("scalar",),
+}
+VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
+SUFFIX = ".exe" if os.name == "nt" else ""
+TRACE_FRAMES = 2 * 2 * 128 * (1 + 4 + 8 + 13 + 16)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def trace_counts(data):
+    counts = {0: 0, 2: 0, 10: 0}
+    offset = 0
+    while offset < len(data):
+        length = data[offset]
+        if length not in counts:
+            raise ValueError(f"Invalid trace frame length {length} at byte {offset}")
+        counts[length] += 1
+        offset += 1 + length + 160
+    if offset != len(data) or sum(counts.values()) != TRACE_FRAMES or not all(counts.values()):
+        raise ValueError(f"Incomplete trace: {counts}")
+    return counts
+
+
+def training_noise(path):
+    random_samples = random.Random(781163)
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        for amplitude in (250, 1800, 6000):
+            samples = (random_samples.randint(-amplitude, amplitude) for _ in range(8000))
+            wav.writeframes(struct.pack("<8000h", *samples))
+
+
+class MatrixRun:
+    def __init__(self, args):
+        self.args = args
+        self.host = platform.uname()._asdict()
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out = args.work_dir or ROOT / "build" / "compiler-matrix" / f"{timestamp}-{uuid.uuid4().hex[:8]}"
+        self.output = out.resolve()
+        self.output.mkdir(parents=True)
+        self.build = self.output / "build"
+        self.profiles = self.output / "profiles"
+        self.profiles.mkdir()
+        self.manifest = {
+            "arguments": vars(args), "host": self.host, "upstream": "faaa895862165acde6df8add722ba4f85a25007d",
+            "commands": [], "validation": {}, "profiles": {}, "training_inputs": {},
+        }
+
+    def save(self):
+        (self.output / "manifest.json").write_text(
+            json.dumps(self.manifest, indent=2, default=str) + "\n", encoding="utf-8"
+        )
+
+    def run(self, label, *args):
+        cmd = [str(arg) for arg in args]
+        log = self.output / f"{label}.log"
+        if log.exists():
+            raise RuntimeError(f"Duplicate stage {label}")
+        print(label, flush=True)
+        with log.open("wb") as output:
+            proc = subprocess.run(cmd, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, check=False)
+        self.manifest["commands"].append({"command": cmd, "status": proc.returncode, "log": log.name})
+        self.save()
+        if proc.returncode:
+            tail = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-12:])
+            raise RuntimeError(f"{label} failed with status {proc.returncode}\n{tail}\n{log}")
+        return log
+
+    def configure(self, label, *, generate=False, use=False):
+        args = self.args
+        flags = ["-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                 "-DLAB_BUILD_MATRIX=OFF", "-DLAB_BUILD_RESEARCH_MATRIX=ON",
+                 f"-DLAB_PGO_DIR={self.profiles}", f"-DLAB_PGO_GENERATE={'ON' if generate else 'OFF'}",
+                 f"-DLAB_PGO_USE={'ON' if use else 'OFF'}", f"-DLAB_RESEARCH_LTO_JOBS={args.lto_jobs}"]
+        if args.tune:
+            flags.append(f"-DLAB_RESEARCH_NATIVE_TUNE={args.tune}")
+        if args.vector_width:
+            flags.append(f"-DLAB_RESEARCH_VECTOR_WIDTH={args.vector_width}")
+        for language, compiler in (("C", args.cc), ("CXX", args.cxx)):
+            if compiler:
+                flags.append(f"-DCMAKE_{language}_COMPILER={compiler}")
+        self.run(label, "cmake", "-S", ROOT, "-B", self.build, "-G", "Ninja", *flags)
+        shutil.copyfile(self.build / "compile_commands.json", self.output / f"{label}-flags.json")
+
+    def compile(self, label, *targets):
+        self.run(label, "cmake", "--build", self.build, "--verbose", "--parallel", self.args.jobs, "--target", *targets)
+
+    def executable(self, name):
+        return self.build / "bin" / (name + SUFFIX)
+
+    def train(self, kind, modes):
+        self.compile(f"generate-{kind}", f"lab-{kind}")
+        noise = self.output / "training-noise.wav"
+        if not noise.exists():
+            training_noise(noise)
+        voice = self.args.training_wav
+        self.manifest["training_inputs"][str(noise)] = digest(noise.read_bytes())
+        if voice:
+            self.manifest["training_inputs"][str(voice)] = digest(voice.read_bytes())
+        cases = [
+            ("encode", "pcma", "synthetic", None, 1, 4, 450019),
+            ("decode", "pcmu", "silence", None, 1, 1, 450023),
+            ("both", "pcmu", "wav", noise, 2, 8, 450031),
+        ]
+        if voice:
+            cases.append(("both", "pcma", "wav", voice, 2, 16, 450041))
+        prior = set(self.profiles.rglob("*.gcda"))
+        for mode in modes:
+            for direction, law, audio, wav, workers, batch, seed in cases:
+                args = ["--backend", mode, "--mode", "throughput", "--calls", "32", "--warmup", "0",
+                        "--seconds", str(self.args.train_seconds), "--direction", direction, "--law", law,
+                        "--audio", audio, "--workers", str(workers), "--batch", str(batch), "--seed", str(seed)]
+                if wav:
+                    args += ["--wav", str(wav)]
+                self.run(f"train-{kind}-{mode}-{seed}", self.executable(f"lab-{kind}"), *args)
+        profiles = sorted(set(self.profiles.rglob("*.gcda")) - prior)
+        if not profiles:
+            raise RuntimeError(f"No new GCC profiles generated for {kind}")
+        self.manifest["profiles"][kind] = [
+            {"path": str(path.relative_to(self.profiles)), "sha256": digest(path.read_bytes())} for path in profiles
+        ]
+        self.save()
+
+    def validate(self, kind, modes, ref):
+        self.compile(f"build-{kind}", f"lab-{kind}", f"codec-trace-{kind}")
+        trace = self.output / "trial.trace"
+        runner_sha256 = digest(self.executable(f"lab-{kind}").read_bytes())
+        for mode in modes:
+            self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
+            data = trace.read_bytes()
+            passed = data == ref
+            result = {"passed": passed, "sha256": digest(data), "trace_frames": trace_counts(data),
+                      "runner_sha256": runner_sha256}
+            if passed:
+                trace.unlink()
+            else:
+                result["first_mismatch_byte"] = next(
+                    (i for i, (a, b) in enumerate(zip(ref, data)) if a != b), min(len(ref), len(data))
+                )
+            self.manifest["validation"][f"{kind}/{mode}"] = result
+            self.save()
+            if not passed:
+                raise RuntimeError(f"{kind}/{mode} failed full byte comparison: {result}")
+
+    def execute(self):
+        if self.args.source_metadata:
+            source = json.loads(self.args.source_metadata.read_text(encoding="utf-8"))
+            if not isinstance(source, dict) or not source.get("git_head") or not source.get("snapshot_sha256"):
+                raise ValueError("Source metadata must include git_head and snapshot_sha256")
+            self.manifest.update(commit=source["git_head"], dirty=bool(source.get("git_status")), source_metadata=source)
+        else:
+            git_head = self.run("git-head", "git", "rev-parse", "HEAD").read_text(encoding="utf-8").strip()
+            git_diff = self.run("git-diff", "git", "diff", "--binary", "HEAD").read_bytes()
+            git_status = self.run("git-status", "git", "status", "--porcelain").read_text(encoding="utf-8")
+            self.manifest.update(commit=git_head, tracked_diff_sha256=digest(git_diff), dirty=bool(git_status.strip()))
+        self.configure("configure-controls")
+        support_lines = (self.build / "research-support.txt").read_text(encoding="utf-8").splitlines()
+        support = dict(line.split("=", 1) for line in support_lines)
+        self.manifest["build_support"] = support
+        self.compile("build-reference", "codec-trace-baseline")
+        capabilities = self.run("capabilities", self.executable("codec-trace-baseline"), "--capabilities")
+        avx2 = capabilities.read_text(encoding="utf-8").strip() == "avx2"
+        requested_modes = set(self.args.backend or FAMILIES["candidate"])
+        entries = []
+        for family in dict.fromkeys(self.args.family or ["baseline", "candidate"]):
+            modes = tuple(mode for mode in FAMILIES[family] if family != "candidate" or mode in requested_modes)
+            for variant in dict.fromkeys(self.args.variant or ["o3"]):
+                kind = f"{family}-{variant}"
+                reason = None
+                if family == "phi-hoist" and variant != "o3":
+                    reason = "Phi ablation is O3 only"
+                elif variant.startswith("pgo") and support["compiler"] != "GNU":
+                    reason = "PGO matrix requires GCC"
+                elif variant.endswith("lto") and support["ipo"] not in ("ON", "TRUE", "YES", "1"):
+                    reason = "Compiler/linker IPO unavailable"
+                if reason:
+                    for mode in modes:
+                        self.manifest["validation"][f"{kind}/{mode}"] = {"skipped": reason}
+                    continue
+                for mode in modes:
+                    if mode.startswith("avx2-") and not avx2:
+                        self.manifest["validation"][f"{kind}/{mode}"] = {"skipped": "AVX2 unavailable"}
+                active = tuple(mode for mode in modes if avx2 or not mode.startswith("avx2-"))
+                if active:
+                    entries.append((kind, active, variant.startswith("pgo")))
+
+        reference = self.output / "baseline.trace"
+        self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference)
+        ref = reference.read_bytes()
+        self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
+        for kind, modes, pgo in entries:
+            if not pgo:
+                self.validate(kind, modes, ref)
+
+        pgo_entries = [(kind, modes) for kind, modes, pgo in entries if pgo]
+        if pgo_entries:
+            self.configure("configure-generate", generate=True)
+            for kind, modes in pgo_entries:
+                self.train(kind, modes)
+            self.configure("configure-use", use=True)
+            for kind, modes in pgo_entries:
+                self.validate(kind, modes, ref)
+        self.save()
+
+
+def positive_int(value):
+    result = int(value)
+    if result < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--family", choices=FAMILIES, action="append")
+    parser.add_argument("--variant", choices=VARIANTS, action="append")
+    parser.add_argument("--backend", choices=FAMILIES["candidate"], action="append", help="filter dynamic candidate modes")
+    parser.add_argument("--jobs", type=positive_int, default=1)
+    parser.add_argument("--lto-jobs", type=positive_int, default=1)
+    parser.add_argument("--train-seconds", type=positive_int, default=3)
+    parser.add_argument("--training-wav", type=lambda value: Path(value).resolve(), help="authorized PCM16 mono 8 kHz voice")
+    parser.add_argument("--work-dir", type=Path, help="new directory for build and logs")
+    parser.add_argument("--source-metadata", type=Path, help="source.json from an exported lab snapshot")
+    parser.add_argument("--cc")
+    parser.add_argument("--cxx")
+    parser.add_argument("--tune", help="optional -mtune value for Native and PGO builds")
+    parser.add_argument("--vector-width", choices=("128", "256", "512"), help="preferred Native and PGO vector width")
+    args = parser.parse_args()
+    if args.train_seconds > 3600:
+        parser.error("--train-seconds must be at most 3600")
+    try:
+        run = MatrixRun(args)
+        print(run.output, flush=True)
+        run.execute()
+    except (OSError, ValueError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

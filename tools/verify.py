@@ -1,6 +1,13 @@
 """Full differential bit-exact checks on every selectable codec backend."""
-import pathlib,subprocess,json,os,sys,re
-root=pathlib.Path(__file__).resolve().parents[1]; b=root/'build'/'bin'; suffix='.exe' if os.name=='nt' else ''
+import argparse,pathlib,subprocess,json,os,sys,re
+root=pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+from presets import VERSION
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--build-dir', type=pathlib.Path, default=root/'build')
+build = parser.parse_args().build_dir.resolve()
+b=build/'bin'; suffix='.exe' if os.name=='nt' else ''
 MODES=['scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
 def run(name,args=()):
  p=subprocess.run([str(b/(name+suffix)),*args],text=True,capture_output=True);print(name,*args,p.stdout,p.stderr,flush=True);return p
@@ -22,6 +29,6 @@ for mode in MODES:
  if engines.get(mode)!='passed':continue
  p=run('lab-candidate-profile',['--selftest-mode',mode]);profiles[mode]='passed' if valid(p,ref) else 'failed'
 status='passed' if all(v=='passed' for v in engines.values()) and all(v=='passed' for v in profiles.values()) else 'partial'
-(root/'build'/'validation.json').write_text(json.dumps({'version':'0.2.0','status':status,'engines':engines,'profiles':profiles,'details':details},indent=2),encoding='utf-8')
+(build/'validation.json').write_text(json.dumps({'version':VERSION,'status':status,'engines':engines,'profiles':profiles,'details':details},indent=2),encoding='utf-8')
 print('Validation:',status,engines,flush=True)
 if status!='passed':print('Backends reprovados ficam bloqueados; baseline continua disponível.')

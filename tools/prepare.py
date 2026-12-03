@@ -4,6 +4,38 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]; V=ROOT/'vendor'; SHA='faaa8958
 def replace(s,a,b):
     if s.count(a)!=1: raise RuntimeError('Unexpected upstream pattern: '+a[:90])
     return s.replace(a,b,1)
+
+SEARCH_DISPATCH = '''#include "luminor_runtime.h"
+#ifdef LUM_STATIC_FLAGS
+#define LUM_SEARCH_ENABLED(feature) ((LUM_STATIC_FLAGS) & (feature))
+#else
+#define LUM_SEARCH_ENABLED(feature) (luminor_get_flags() & (feature))
+#endif
+'''
+
+def hoist_fixed_track_energy(source):
+    m0_loop = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) {'
+    source = replace(source, m0_loop, '''#ifdef LUM_PHI_HOIST
+\t\t\t/* m1 contributions from m2 and m3 stay fixed throughout the m0 search. */
+\t\t\tword32_t energyM1Base[L_SUBFRAME/5];
+\t\t\tint m1EnergyIndex = 0;
+\t\t\tfor (j=mSwitch[mIndex][3]; j<L_SUBFRAME; j+=5) {
+\t\t\t\tenergyM1Base[m1EnergyIndex++] = ADD32(Phi[j][j], ADD32(Phi[j][m2], Phi[j][m3]));
+\t\t\t}
+#endif
+''' + m0_loop)
+    m1_loop = '\t\t\t\tfor (j=mSwitch[mIndex][3]; j<L_SUBFRAME; j+=5) {'
+    source = replace(source, m1_loop, '''#ifdef LUM_PHI_HOIST
+\t\t\t\tconst word32_t *m1Energy = energyM1Base;
+#endif
+''' + m1_loop)
+    energy = '\t\t\t\t\tword32_t energyM2M3M0M1 = ADD32(energyM2M3M0, ADD32(Phi[j][i], ADD32(Phi[j][j], ADD32(Phi[j][m2], Phi[j][m3]))));'
+    source_line = next(line for line in source.splitlines() if line.startswith(energy))
+    return replace(source, source_line, '''#ifdef LUM_PHI_HOIST
+\t\t\t\t\tword32_t energyM2M3M0M1 = ADD32(energyM2M3M0, ADD32(Phi[j][i], *m1Energy++));
+#else
+''' + source_line.rstrip() + '\n#endif')
+
 def patch(base,candidate):
     if candidate.exists(): shutil.rmtree(candidate)
     shutil.copytree(base,candidate)
@@ -52,16 +84,17 @@ void luminorBatchEncode(bcg729EncoderChannelContextStruct **ctx, const int16_t *
     # AVX2 experiments change only independent dot products. Preserve search order, ties,
     # fixed-point arithmetic and the scalar paths. Reject unexpected upstream revisions.
     p=candidate/'src/findOpenLoopPitchDelay.c'; s=p.read_text(encoding='utf-8')
-    s='#include "luminor_runtime.h"\n'+s
-    s=replace(s,'for (i=0; i<L_FRAME; i+=2,j+=2) {', 'if (luminor_get_flags() & LUM_PITCH) return luminor_pitch_dot(inputSignal, inputSignal-index);\n\tfor (i=0; i<L_FRAME; i+=2,j+=2) {')
+    s=SEARCH_DISPATCH+s
+    s=replace(s,'for (i=0; i<L_FRAME; i+=2,j+=2) {', 'if (LUM_SEARCH_ENABLED(LUM_PITCH)) return luminor_pitch_dot(inputSignal, inputSignal-index);\n\tfor (i=0; i<L_FRAME; i+=2,j+=2) {')
     p.write_text(s,encoding='utf-8')
     p=candidate/'src/fixedCodebookSearch.c'; s=p.read_text(encoding='utf-8')
-    s='#include "luminor_runtime.h"\n'+s
-    s=replace(s,'correlationSignal32[n] = 0;\n\t\tfor (i=n; i<L_SUBFRAME; i++) {','correlationSignal32[n] = 0;\n\t\tif (luminor_get_flags() & LUM_FIXED) correlationSignal32[n] = luminor_dot32(fixedCodebookTargetSignal+n, impulseResponse, L_SUBFRAME-n);\n\t\telse for (i=n; i<L_SUBFRAME; i++) {')
+    s=SEARCH_DISPATCH+s
+    s=replace(s,'correlationSignal32[n] = 0;\n\t\tfor (i=n; i<L_SUBFRAME; i++) {','correlationSignal32[n] = 0;\n\t\tif (LUM_SEARCH_ENABLED(LUM_FIXED)) correlationSignal32[n] = luminor_dot32(fixedCodebookTargetSignal+n, impulseResponse, L_SUBFRAME-n);\n\t\telse for (i=n; i<L_SUBFRAME; i++) {')
+    s=hoist_fixed_track_energy(s)
     p.write_text(s,encoding='utf-8')
     p=candidate/'src/adaptativeCodebookSearch.c'; s=p.read_text(encoding='utf-8')
-    s='#include "luminor_runtime.h"\n'+s
-    s=replace(s,'for (j=0; j<L_SUBFRAME; j++) {\n\t\t\tcorrelation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);','if (luminor_get_flags() & LUM_ADAPTIVE) correlation = luminor_q12_dot(excitationVector-i, backwardFilteredTargetSignal, L_SUBFRAME);\n\t\telse for (j=0; j<L_SUBFRAME; j++) {\n\t\t\tcorrelation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);')
+    s=SEARCH_DISPATCH+s
+    s=replace(s,'for (j=0; j<L_SUBFRAME; j++) {\n\t\t\tcorrelation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);','if (LUM_SEARCH_ENABLED(LUM_ADAPTIVE)) correlation = luminor_q12_dot(excitationVector-i, backwardFilteredTargetSignal, L_SUBFRAME);\n\t\telse for (j=0; j<L_SUBFRAME; j++) {\n\t\t\tcorrelation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);')
     p.write_text(s,encoding='utf-8')
     instrument(candidate,True)
 

@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from uuid import uuid4
 
 if __package__:
@@ -231,7 +232,10 @@ def run_matrix(args, source, output, cc, cxx, env):
                     shutil.copyfile(path, artifacts / path.name)
             profiles = work / "profiles"
             if profiles.is_dir():
-                shutil.copytree(profiles, artifacts / "profiles")
+                # GCC encodes absolute object paths in .gcda names. The archive
+                # preserves them on hosts with shorter individual path limits.
+                with tarfile.open(artifacts / "profiles.tar.gz", "x:gz") as archive:
+                    archive.add(profiles, arcname="profiles")
 
 
 def run(args, output):

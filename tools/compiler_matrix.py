@@ -17,7 +17,7 @@ import wave
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined")
+PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", "pulse-pairs-avx2")
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "vl128", "vl256", "bw512"))
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
@@ -241,9 +241,12 @@ class MatrixRun:
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference)
         ref = reference.read_bytes()
         self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
-        if any(kind.startswith(("pulse-top2-", "pulse-combined-")) for kind, _, _ in entries):
+        if any(kind.startswith(("pulse-top2-", "pulse-combined-", "pulse-pairs-avx2-")) for kind, _, _ in entries):
             self.compile("build-pulse-top2-edges", "pulse-top2-test")
             self.run("test-pulse-top2-edges", self.executable("pulse-top2-test"))
+        if any(kind.startswith("pulse-pairs-avx2-") for kind, _, _ in entries):
+            self.compile("build-pulse-pairs-edges", "pulse-pairs-test")
+            self.run("test-pulse-pairs-edges", self.executable("pulse-pairs-test"))
         if any(kind.startswith("pitch-parallel-") for kind, _, _ in entries):
             self.compile("build-pitch-parallel-edges", "pitch-parallel-test")
             checks = self.run("test-pitch-parallel-edges", self.executable("pitch-parallel-test"))

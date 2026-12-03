@@ -238,7 +238,39 @@ def make_fixed_wrap(base, tree):
     path = tree / 'src' / 'fixedCodebookSearch.c'
     source = add_fused_phi(path.read_text(encoding='utf-8'))
     source = add_pulse_top_two(source)
-    path.write_text(hoist_fixed_track_energy(source, row_access=True), encoding='utf-8')
+    source = hoist_fixed_track_energy(source, row_access=True)
+    source = '''#ifdef LUM_PULSE_PAIRS
+#include "pulse_pairs_avx2.h"
+#endif
+''' + source
+    anchor = '\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi);'
+    source = replace(source, anchor, anchor + '''
+#ifdef LUM_PULSE_PAIRS
+\tconst int use_pulse_pairs = __builtin_cpu_supports("avx2");
+\tword32_t track_blocks[2][8][8];
+\tif (use_pulse_pairs) lum_pack_pulse_tracks(Phi, track_blocks);
+#endif''')
+    anchor = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) { /* test the 8 possibilities for m0 track */'
+    source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS
+\t\t\tif (use_pulse_pairs) {
+\t\t\t\tconst int row_start = mSwitch[mIndex][2], col_start = mSwitch[mIndex][3];
+\t\t\t\tword32_t row_energy[8];
+\t\t\t\tword16_t row_corr[8], col_corr[8];
+\t\t\t\tfor (int k = 0; k < 8; ++k) {
+\t\t\t\t\ti = row_start + 5*k; j = col_start + 5*k;
+\t\t\t\t\trow_corr[k] = ADD16(correlationM2M3Max, correlationSignal[i]);
+\t\t\t\t\tcol_corr[k] = correlationSignal[j];
+\t\t\t\t\trow_energy[k] = ADD32(energyM2M3Max, ADD32(Phi[i][i], ADD32(Phi[i][m2], Phi[i][m3])));
+\t\t\t\t}
+\t\t\t\tLumPulseWinner init = { m3TrackCorrelationSquare, m3TrackEnergy, m0, m1 };
+\t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, energyM1Base,
+\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init);
+\t\t\t\tm3TrackCorrelationSquare = best.square; m3TrackEnergy = best.energy;
+\t\t\t\tm0 = best.row; m1 = best.column;
+\t\t\t} else
+#endif
+''' + anchor)
+    path.write_text(source, encoding='utf-8')
     path = tree / 'src' / 'findOpenLoopPitchDelay.c'
     source = path.read_text(encoding='utf-8')
     source = '''#ifdef LUM_PITCH_PARALLEL

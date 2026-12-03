@@ -124,6 +124,7 @@ def cases(group, machine):
                 + [('baseline-o3', f'baseline-{variant}') for variant in
                    ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
                 + [('baseline-native-lto', case) for case in pitch_lto]
+                + [('pulse-combined-native-lto', 'pulse-pairs-avx2-native-lto')]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
@@ -173,6 +174,8 @@ def main():
         (name.startswith('pitch-parallel-avx2-') and not machine['avx2']) or
         (not name.startswith('pitch-parallel-avx2-') and not
          {'avx512f', 'avx512bw', 'avx512vl'} <= instructions))}
+    if not machine['avx2']:
+        unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-avx2-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')

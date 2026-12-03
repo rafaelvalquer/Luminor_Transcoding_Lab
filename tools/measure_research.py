@@ -160,6 +160,7 @@ def main():
     parser.add_argument('--wav', type=lambda value: Path(value).resolve(),
                         help='PCM16 mono 8 kHz evaluation input')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
+    parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
@@ -175,6 +176,8 @@ def main():
 
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
     configs, contrasts = cases(args.group, machine)
+    if args.group == 'soa':
+        configs['baseline']['binary'] = args.soa_control
     if args.case:
         unknown = set(args.case) - configs.keys()
         if unknown:

@@ -8,7 +8,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--build-dir', type=pathlib.Path, default=root/'build')
 build = parser.parse_args().build_dir.resolve()
 b=build/'bin'; suffix='.exe' if os.name=='nt' else ''
-MODES=['scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
+MODES=['scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto','avx2-soa']
 def run(name,args=()):
  p=subprocess.run([str(b/(name+suffix)),*args],text=True,capture_output=True);print(name,*args,p.stdout,p.stderr,flush=True);return p
 def valid(p,ref):

@@ -17,6 +17,7 @@ extern "C" {
 #include <vector>
 
 #ifdef LAB_CANDIDATE
+#include "luminor_soa.h"
 extern "C" void luminorBatchEncode(bcg729EncoderChannelContextStruct**, const int16_t**,
                                    uint8_t**, uint8_t*, int, int);
 #endif
@@ -26,6 +27,7 @@ namespace {
 struct Backend {
     unsigned search_flags;
     int lpc;
+    bool soa = false;
 };
 
 Backend backend(const std::string& name) {
@@ -45,6 +47,7 @@ Backend backend(const std::string& name) {
     if (name == "avx2-multi-fast") return {0, 3};
     if (name == "avx2-combined-multi") return {combined, 3};
     if (name == "avx2-auto") return {combined, 4};
+    if (name == "avx2-soa") return {0, 0, true};
 #else
     if (name == "baseline") return {0, 0};
 #endif
@@ -105,12 +108,26 @@ void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint3
     std::vector<Channel> channels;
     channels.reserve(count);
     for (int i = 0; i < count; ++i) channels.emplace_back(vad, seed + 7919 * i);
+#ifdef LAB_CANDIDATE
+    LuminorSoaBatch soa{};
+    if (engine.soa) {
+        soa.count = count;
+        for (int i = 0; i < count; ++i) {
+            soa.encoder[i] = channels[i].encoder.get();
+            soa.input[i] = channels[i].pcm.data();
+            soa.output[i] = channels[i].bits.data();
+        }
+        luminor_soa_init(&soa);
+    }
+#endif
 
     for (int frame = 0; frame < 128; ++frame) {
         std::array<uint8_t, 16> lengths{};
         for (int i = 0; i < count; ++i) channels[i].fill(frame, i);
 #ifdef LAB_CANDIDATE
-        if (engine.lpc) {
+        if (engine.soa) {
+            luminor_soa_encode(&soa, lengths.data());
+        } else if (engine.lpc) {
             std::array<bcg729EncoderChannelContextStruct*, 16> encoders{};
             std::array<const int16_t*, 16> inputs{};
             std::array<uint8_t*, 16> outputs{};

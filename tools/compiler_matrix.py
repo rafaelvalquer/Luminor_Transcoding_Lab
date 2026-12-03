@@ -23,7 +23,7 @@ PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", 
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
-    "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto"),
+    "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto", "avx2-soa"),
     "scalar-static": ("scalar",),
     "pitch-static": ("avx2-pitch",),
     "combined-static": ("avx2-combined",),
@@ -171,6 +171,8 @@ class MatrixRun:
             self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
         if kind.startswith("pulse-"):
             self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
+        if "avx2-soa" in modes:
+            self.run(f"selftest-{kind}-avx2-soa", self.executable(f"lab-{kind}"), "--selftest-mode", "avx2-soa")
         for mode in modes:
             self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
             data = trace.read_bytes()

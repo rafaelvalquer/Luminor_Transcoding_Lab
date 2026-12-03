@@ -32,6 +32,7 @@ extern "C" {
 #include <sched.h>
 #endif
 #ifdef LAB_CANDIDATE
+#include "luminor_soa.h"
 extern "C" void luminorBatchEncode(bcg729EncoderChannelContextStruct**,const int16_t**,uint8_t**,uint8_t*,int,int);
 #endif
 using Clock=std::chrono::steady_clock; using namespace std::chrono;
@@ -165,15 +166,15 @@ static unsigned engine_flags(const std::string& name){
  return 0;
 }
 static int lpc_mode(const std::string& n){if(n=="avx2-single")return 1;if(n=="avx2-multi")return 8;if(n=="avx2-lpc-fast")return 2;if(n=="avx2-multi-fast"||n=="avx2-combined-multi")return 3;if(n=="avx2-auto")return 4;return 0;}
-static bool is_multi(const std::string& n){return lpc_mode(n)==8||lpc_mode(n)==3||lpc_mode(n)==4;}
+static bool is_multi(const std::string& n){return lpc_mode(n)==8||lpc_mode(n)==3||lpc_mode(n)==4||n=="avx2-soa";}
 static bool valid_candidate(const std::string& n){
 #ifdef LAB_STATIC_BACKEND
  return n==LAB_STATIC_BACKEND;
 #else
- return n=="scalar"||lpc_mode(n)!=0||engine_flags(n)!=0;
+ return n=="scalar"||lpc_mode(n)!=0||engine_flags(n)!=0||n=="avx2-soa";
 #endif
 }
-static void encode_group(std::vector<Channel*>& channels,int n,const Config&c){
+static void encode_group(const std::vector<Channel*>& channels,int n,const Config&c){
  LUM_SCOPE(P_ENCODE);
 #ifdef LAB_CANDIDATE
  int mode=lpc_mode(c.backend);
@@ -181,6 +182,30 @@ static void encode_group(std::vector<Channel*>& channels,int n,const Config&c){
 #endif
  for(int i=0;i<n;i++){uint8_t len=0;bcg729Encoder(channels[i]->enc.get(),channels[i]->pcm.data(),channels[i]->out729.data(),&len);if(len!=10)throw std::runtime_error("G729 frame length");}
 }
+#ifdef LAB_CANDIDATE
+struct SoaGroup {
+ std::vector<Channel*> channels;
+ LuminorSoaBatch batch{};
+
+ SoaGroup(std::vector<Channel*>::const_iterator begin,std::vector<Channel*>::const_iterator end)
+     :channels(begin,end){
+  batch.count=static_cast<int>(channels.size());
+  for(int i=0;i<batch.count;i++){
+   batch.encoder[i]=channels[i]->enc.get();
+   batch.input[i]=channels[i]->pcm.data();
+   batch.output[i]=channels[i]->out729.data();
+  }
+  luminor_soa_init(&batch);
+ }
+
+ void encode(){
+  LUM_SCOPE(P_ENCODE);
+  uint8_t lengths[16];
+  luminor_soa_encode(&batch,lengths);
+  for(int i=0;i<batch.count;i++)if(lengths[i]!=10)throw std::runtime_error("G729 SoA frame length");
+ }
+};
+#endif
 // G.711 segment tables. The reference compander searches explicit PCM thresholds
 // and uses the reconstruction level and step from each segment.
 static int g711_selftest(){
@@ -218,8 +243,20 @@ static int selftest(const std::string& mode){if(unalaw(0xd5)!=8||unalaw(0x55)!=-
 #endif
  uint64_t hash=1469598103934665603ULL;
  for(int batch:{1,4,8,13,16}){std::vector<Channel> ref,trial;for(int j=0;j<batch;j++){ref.emplace_back(j);trial.emplace_back(j);}Config c;c.backend=mode;std::vector<Channel*> group;group.reserve(16);
+#ifdef LAB_CANDIDATE
+ std::unique_ptr<SoaGroup> soa;
+ if(mode=="avx2-soa"){
+  for(auto& channel:trial)group.push_back(&channel);
+  soa=std::make_unique<SoaGroup>(group.begin(),group.end());
+ }
+#endif
  for(int f=0;f<140;f++){group.clear();luminor_set_flags(0);for(int j=0;j<batch;j++){auto pcm=synthetic(j,f,174);if(f%19==0)pcm.fill(0);if(f%29==0)for(int i=0;i<80;i++)pcm[i]=i%2?-32768:32767;ref[j].pcm=trial[j].pcm=pcm;uint8_t len=0;bcg729Encoder(ref[j].enc.get(),pcm.data(),ref[j].out729.data(),&len);if(len!=10)return 2;group.push_back(&trial[j]);}
- luminor_set_flags(engine_flags(mode));encode_group(group,batch,c);luminor_set_flags(0);
+ luminor_set_flags(engine_flags(mode));
+#ifdef LAB_CANDIDATE
+ if(soa)soa->encode();else
+#endif
+ encode_group(group,batch,c);
+ luminor_set_flags(0);
  for(int j=0;j<batch;j++){if(ref[j].out729!=trial[j].out729){std::cerr<<"Bit mismatch mode="<<mode<<" batch="<<batch<<" frame="<<f<<" channel="<<j<<"\n";return 3;}PCM a,b;bcg729Decoder(ref[j].dec.get(),ref[j].out729.data(),10,0,0,0,a.data());bcg729Decoder(trial[j].dec.get(),trial[j].out729.data(),10,0,0,0,b.data());if(a!=b)return 4;for(auto v:a){hash=mix(hash,(uint8_t)v);hash=mix(hash,(uint8_t)(v>>8));}for(auto v:ref[j].out729)hash=mix(hash,v);}}}
  std::cout<<"PASS codec selftest hash="<<std::hex<<hash<<std::dec<<" mode="<<mode<<"\n";return 0;}
 // 0.1 ms up to 100; 1 ms up to 1s; 10 ms up to 60s. Last bin is explicit overflow.
@@ -326,6 +363,19 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  std::vector<std::vector<Channel*>> buckets(phases);for(size_t i=0;i<ch.size();i++)buckets[i%phases].push_back(&ch[i]);
  std::vector<Channel*> group;group.reserve(16);int bs=is_multi(c.backend)?c.batch:1;
  bool rt=c.mode=="realtime",forward=c.direction!="decode",reverse=c.direction!="encode";
+#ifdef LAB_CANDIDATE
+ const bool use_soa=c.backend=="avx2-soa"&&forward&&!scheduler;
+ std::vector<std::vector<SoaGroup>> soa_groups;
+ if(use_soa){
+  soa_groups.resize(phases);
+  for(int phase=0;phase<phases;phase++){
+   const auto& bucket=buckets[phase];
+   soa_groups[phase].reserve((bucket.size()+bs-1)/bs);
+   for(size_t off=0;off<bucket.size();off+=bs)
+    soa_groups[phase].emplace_back(bucket.begin()+off,bucket.begin()+std::min(bucket.size(),off+bs));
+  }
+ }
+#endif
  auto decode711=c.law=="pcma"?unalaw:unulaw;auto encode711=c.law=="pcma"?alaw:ulaw;
  luminor_set_flags(engine_flags(c.backend));lum_profile_reset();ready++;while(!go.load())std::this_thread::yield();
  const auto start=shared_start,measured=start+seconds(c.warmup),end=measured+seconds(c.seconds),drain=end+milliseconds(c.ptime);
@@ -377,7 +427,16 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
     lum_profile_enable(record);
 #endif
     if(!rt)due=group_start;int n=(int)std::min<size_t>(bs,bucket.size()-off);
+#ifdef LAB_CANDIDATE
+    SoaGroup* soa=use_soa?&soa_groups[phase][off/bs]:nullptr;
+    if(!soa)
+#endif
     {LUM_SCOPE(P_SCHED);group.clear();for(int i=0;i<n;i++)group.push_back(bucket[off+i]);}
+#ifdef LAB_CANDIDATE
+    const auto& channels=soa?soa->channels:group;
+#else
+    const auto& channels=group;
+#endif
     for(int f=0;f<c.ptime/10;f++){
      if(scheduler){
       for(int operation=0;operation<c.scheduler_work*n*(forward+reverse);operation++){
@@ -387,7 +446,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
       }
       asm volatile("" : : "r"(synthetic_work));
      }else{
-      for(auto*x:group){
+      for(auto*x:channels){
        const auto&a=d.encoded[x->stream][x->offset];
        if(forward){
         if(c.pipeline=="full"){LUM_SCOPE(P_G711_IN);for(int k=0;k<80;k++)x->pcm[k]=decode711(a.a[k]);}
@@ -400,8 +459,13 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
         else x->out711[0]=static_cast<uint8_t>(pcm[0]);
        }
       }
-      if(forward)encode_group(group,n,c);
-      for(auto*x:group){
+      if(forward){
+#ifdef LAB_CANDIDATE
+       if(soa)soa->encode();else
+#endif
+       encode_group(channels,n,c);
+      }
+      for(auto*x:channels){
        x->offset=(x->offset+1)%400;
        if(record&&c.checksum){if(forward)st.hash=mix(st.hash,x->out729[0]);if(reverse)st.hash=mix(st.hash,x->out711[0]);}
       }
@@ -492,7 +556,7 @@ static Config parse(int argc,char**argv){
     (c.timer!="native"&&c.timer!="sleep"&&c.timer!="hybrid"&&c.timer!="adaptive"&&c.timer!="busy"))
   throw std::runtime_error("Invalid configuration");
  if(c.pipeline=="codec"||c.pipeline=="g711"){
-  if(c.mode!="throughput"||lpc_mode(c.backend)!=0)
+  if(c.mode!="throughput"||lpc_mode(c.backend)!=0||c.backend=="avx2-soa")
    throw std::runtime_error("Codec control requires throughput and a single-channel backend");
 #ifdef LAB_PROFILE
   throw std::runtime_error("Codec control requires an uninstrumented binary");

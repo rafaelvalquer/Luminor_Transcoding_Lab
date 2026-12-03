@@ -54,6 +54,17 @@ def paired(left, right, seed):
 
 
 def cases(group, machine):
+    if group == 'soa':
+        configs = {'baseline': {'binary': 'lab-lto', 'direction': 'encode'}}
+        contrasts = []
+        for width in (4, 8, 16):
+            for backend in ('avx2-multi-fast', 'avx2-soa'):
+                name = f'{backend}-mc{width}'
+                configs[name] = {'binary': 'lab-candidate-native-lto', 'backend': backend,
+                                 'batch': width, 'direction': 'encode'}
+            contrasts += [('baseline', f'avx2-soa-mc{width}'),
+                          (f'avx2-multi-fast-mc{width}', f'avx2-soa-mc{width}')]
+        return configs, contrasts
     if group == 'scheduler':
         configs = {}
         contrasts = []
@@ -138,7 +149,7 @@ def cases(group, machine):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=('topology', 'integrity', 'compiler', 'scheduler'))
+    parser.add_argument('group', choices=('topology', 'integrity', 'compiler', 'scheduler', 'soa'))
     parser.add_argument('--build-dir', type=Path, required=True)
     parser.add_argument('--environment', required=True,
                         choices=('windows-amd-5950x', 'docker-linux-amd-5950x', 'aws-intel-8259cl'))

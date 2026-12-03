@@ -81,3 +81,52 @@ void luminor_corr_multi_fast(const int16_t x[16][240],int count,int64_t r[16][13
   }
  }
 }
+
+void luminor_corr_soa(const int16_t history[3][80][16], int newest, int count,
+                      const int16_t weights[240], int64_t output[16][13], int lags)
+{
+    for (int base = 0; base < count; base += 8) {
+        int16_t weighted[240][8];
+        int64_t raw[13][8];
+        const int active = count - base < 8 ? count - base : 8;
+        {
+            LUM_SCOPE(P_SOA_WINDOW);
+            for (int frame = 0; frame < 3; ++frame) {
+                const int slot = (newest + 1 + frame) % 3;
+                for (int sample = 0; sample < 80; ++sample) {
+                    const int i = frame * 80 + sample;
+                    const __m128i row = _mm_loadu_si128((const __m128i *)&history[slot][sample][base]);
+                    const __m128i result = _mm_mulhrs_epi16(row, _mm_set1_epi16(weights[i]));
+                    _mm_storeu_si128((__m128i *)weighted[i], result);
+                }
+            }
+        }
+        {
+            LUM_SCOPE(P_SOA_CORR);
+            for (int lag = 0; lag < lags; ++lag) {
+                __m256i lo = _mm256_setzero_si256(), hi = lo;
+                int i = lag;
+                for (; i + 1 < 240; i += 2) {
+                    const __m256i current = pair_rows(_mm_loadu_si128((const __m128i *)weighted[i]),
+                                                      _mm_loadu_si128((const __m128i *)weighted[i + 1]));
+                    const __m256i previous = pair_rows(_mm_loadu_si128((const __m128i *)weighted[i - lag]),
+                                                       _mm_loadu_si128((const __m128i *)weighted[i + 1 - lag]));
+                    accumulate_pairs(_mm256_madd_epi16(current, previous), &lo, &hi);
+                }
+                _mm256_storeu_si256((__m256i *)raw[lag], lo);
+                _mm256_storeu_si256((__m256i *)(raw[lag] + 4), hi);
+                if (i < 240) {
+                    for (int lane = 0; lane < active; ++lane) {
+                        raw[lag][lane] += (int32_t)weighted[i][lane] * weighted[i - lag][lane];
+                    }
+                }
+            }
+        }
+        {
+            LUM_SCOPE(P_SOA_SCATTER);
+            for (int lane = 0; lane < active; ++lane) {
+                for (int lag = 0; lag < lags; ++lag) output[base + lane][lag] = raw[lag][lane];
+            }
+        }
+    }
+}

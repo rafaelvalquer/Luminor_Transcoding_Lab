@@ -54,6 +54,7 @@ def patch(base,candidate):
     p=candidate/'src/encoder.c'; s=p.read_text(encoding='utf-8'); sig='void bcg729Encoder(bcg729EncoderChannelContextStruct *encoderChannelContext, const int16_t inputFrame[], uint8_t bitStream[], uint8_t *bitStreamLength)'
     decl='''\n#include "luminor_simd.h"
 #include "luminor_runtime.h"
+#include "luminor_soa.h"
 #include "codebooks.h"
 void luminorComputeLP(word16_t[], word16_t[], word32_t[], word32_t[], word32_t[], int8_t*, uint8_t, const int64_t*);
 '''
@@ -84,6 +85,37 @@ void luminorBatchEncode(bcg729EncoderChannelContextStruct **ctx, const int16_t *
  else luminor_corr_multi(windows,count,raw);
  }
  for(c=0;c<count;c++) luminorEncodePrepared(ctx[c],pcm[c],out[c],&lengths[c],raw[c]);
+}
+
+void luminor_soa_init(LuminorSoaBatch *batch) {
+ batch->slot=2;
+ batch->lags=11;
+ memset(batch->history,0,sizeof(batch->history));
+ for(int c=0;c<batch->count;c++) {
+   const bcg729EncoderChannelContextStruct *ctx=batch->encoder[c];
+   if(ctx->VADChannelContext) batch->lags=13;
+   for(int i=0;i<160;i++) batch->history[i/80][i%80][c]=ctx->signalBuffer[i];
+ }
+}
+
+void luminor_soa_encode(LuminorSoaBatch *batch, uint8_t lengths[16]) {
+ int64_t raw[16][13];
+ {
+   LUM_SCOPE(P_SOA_STATE);
+   for(int c=0;c<batch->count;c++) {
+     bcg729EncoderChannelContextStruct *ctx=batch->encoder[c];
+     preProcessing(ctx,batch->input[c],ctx->signalLastInputFrame);
+     for(int i=0;i<80;i++) batch->history[batch->slot][i][c]=ctx->signalLastInputFrame[i];
+   }
+ }
+ luminor_corr_soa(batch->history,batch->slot,batch->count,wlp,raw,batch->lags);
+ {
+   LUM_SCOPE(P_SOA_STATE);
+   batch->slot=(batch->slot+1)%3;
+ }
+ for(int c=0;c<batch->count;c++) {
+   luminorEncodePrepared(batch->encoder[c],batch->input[c],batch->output[c],&lengths[c],raw[c]);
+ }
 }
 '''; p.write_text(s,encoding='utf-8')
     # AVX2 experiments change only independent dot products. Preserve search order, ties,

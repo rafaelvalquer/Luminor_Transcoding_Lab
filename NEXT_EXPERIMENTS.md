@@ -2,7 +2,7 @@
 
 | Questão | Evidência atual | Experimento de confirmação |
 |---|---|---|
-| Efeito de SMT | No Ryzen, 65,1% de eficiência pareada com dois irmãos SMT em triagem | Repetir com processos independentes, núcleos em L3 distintos e contadores de hardware. No Xeon, comparar cada vCPU isolada com as duas juntas em janela autorizada |
+| Efeito de SMT | No Ryzen, a queda de throughput persistiu com processos independentes e corpus privado em 90 medições sincronizadas | Medir outros pares L3 com controle de frequência e contadores de hardware. No Xeon, comparar cada vCPU isolada com as duas juntas em janela autorizada |
 | Custo do scheduler | Wake P99 mediano de 18 ms com sleep padrão no scheduler isolado | Comparar timer nativo e híbrido, variar ptime e ordem de chegadas, medir CPU e repetir a busca com confirmação prolongada |
 | Escolha de build | Validação byte a byte e caracterização de código gerado | Repetir Native, LTO e PGO com corpus de treino e avaliação distintos e confirmar o intervalo pareado de CPU por quadro no Intel |
 | Busca algébrica | A soma parcial Phi depende de dois pulsos já selecionados e pode ser reutilizada | Comparar o controle escalar e a variante de hoisting em codec completo, AB/BA, com ao menos dez repetições se a triagem indicar ganho |

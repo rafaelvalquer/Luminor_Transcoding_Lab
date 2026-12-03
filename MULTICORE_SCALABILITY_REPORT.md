@@ -19,6 +19,10 @@ A comparação controla a carga em duas formas, mantendo constante o total de ch
 
 Dados e configuração em [summary.json](results/windows-amd-5950x/topology-20261203T024010Z-bb1aaabb/summary.json), [metrics.csv](results/windows-amd-5950x/topology-20261203T024010Z-bb1aaabb/metrics.csv) e [manifest.json](results/windows-amd-5950x/topology-20261203T024010Z-bb1aaabb/manifest.json).
 
+### Confirmação com processos independentes
+
+Foram dez repetições sincronizadas em cada combinação de processo e afinidade. As três formas de execução ficaram perto de 175 mil quadros/s em SMT e de 283 a 285 mil quadros/s em dois núcleos com o mesmo L3. Em dois núcleos com L3 distintos, os processos independentes elevaram o throughput pareado em 1,08% frente ao processo compartilhado. O teste confirma que o efeito principal de SMT persiste ao separar os processos ou isolar o corpus. A pequena diferença entre L3 neste par exige medições com outros pares físicos e contadores de hardware. [EXP-049](experiments/EXP-049.md)
+
 ## Intel Cascade Lake na AWS
 
 O Xeon Platinum 8259CL da VM Debian 13.8 foi confirmado por SSH. As duas vCPUs compartilham um núcleo na topologia apresentada pelo KVM. A VM expõe AVX2 e AVX-512F/DQ/CD/BW/VL. O ambiente tem 939 MiB de RAM e o acesso a profiling de hardware é limitado pelos mecanismos do host e do convidado. Os serviços do agente e da API do SBC e o PostgreSQL estavam ativos durante a descoberta. As medições de saturação e a homologação AVX-512 seguem pendentes.

@@ -35,6 +35,9 @@ extern "C" {
 extern "C" void luminorBatchEncode(bcg729EncoderChannelContextStruct**,const int16_t**,uint8_t**,uint8_t*,int,int);
 #endif
 using Clock=std::chrono::steady_clock; using namespace std::chrono;
+static int64_t monotonic_ns(Clock::time_point point){
+ return duration_cast<nanoseconds>(point.time_since_epoch()).count();
+}
 using PCM=std::array<int16_t,80>; using G711=std::array<uint8_t,80>; using G729=std::array<uint8_t,10>;
 static uint8_t alaw(int16_t v){int p=v,mask=p>=0?0xD5:0x55;if(p<0)p=-p-1; p>>=3;int seg=0;for(int x=p>>5;x;x>>=1)seg++;if(seg>7)return 0x7f^mask;int q=seg<2?(p>>1)&15:(p>>seg)&15;return ((seg<<4)|q)^mask;}
 static int16_t unalaw(uint8_t v){v^=0x55;int t=(v&15)<<4;int seg=(v&0x70)>>4;if(seg==0)t+=8;else if(seg==1)t+=0x108;else {t+=0x108;t<<=seg-1;}return (v&0x80)?t:-t;}
@@ -71,10 +74,12 @@ static void wait_until(Clock::time_point due){
 }
 struct Config {
  int calls=100,workers=1,seconds=10,warmup=2,ptime=20,batch=8,seed=174,numa=-1,scheduler_work=0;
+ int channel_offset=0,channel_stride=1;
+ int64_t sync_start_ns=0;
  std::string backend="baseline",mode="realtime",law="pcma",traffic="staggered",
              audio="synthetic",wav,direction="both",affinity="none",cpus,
              pipeline="full",timer="native";
- bool telemetry=true,checksum=true;
+ bool telemetry=true,checksum=true,private_corpus=false;
 };
 static PCM synthetic(int stream,int f,int seed){PCM p{};std::mt19937 gen((uint32_t)seed*16777619u+(uint32_t)stream*7919u+f);for(int i=0;i<80;i++){double t=(f*80+i)/8000.0;double envelope=0.15+0.75*std::pow(std::sin(t*2.1+stream),2);double hz=110+stream*13+24*std::sin(t*2.3);double v=0;for(int h=1;h<=5;h++)v+=std::sin(6.283185307179586*hz*h*t+stream*.3*h)/h;p[i]=(int16_t)std::clamp(v*envelope*8500+((int)(gen()%801)-400),-32768.0,32767.0);}return p;}
 static uint32_t le(const unsigned char*p,int n){uint32_t v=0;for(int i=0;i<n;i++)v|=(uint32_t)p[i]<<(8*i);return v;}
@@ -214,7 +219,7 @@ struct Stats {
  double cpu=0,max_ms=0;
  bool pinned=false;
  std::string selected_cpu;
- Clock::time_point last_completion{};
+ Clock::time_point first_group{},last_completion{};
  Hist hist{},queue_hist{},service_hist{},wake_hist{};
  std::array<uint64_t,17> batch_hist{};
  LumProfile profile{};
@@ -225,7 +230,7 @@ static uint64_t due_before(int64_t t,int phase,int ptime){return t>phase?(t-phas
 static void codec_control(const Config& c,const Corpus& d,int id,Clock::time_point start,
                           Stats& st,const std::atomic<bool>& failed){
  const auto measured=start+seconds(c.warmup),end=measured+seconds(c.seconds);
- const auto stream_id=id%d.encoded.size();
+ const auto stream_id=(c.channel_offset+id*c.channel_stride)%d.encoded.size();
  const auto& stream=d.encoded[stream_id];
  auto enc=make_enc();
  auto dec=make_dec();
@@ -266,6 +271,7 @@ static void codec_control(const Config& c,const Corpus& d,int id,Clock::time_poi
  wait_until(start);
  while(!failed.load(std::memory_order_relaxed)&&Clock::now()<measured)chunk();
  const double cpu0=cpu_seconds();
+ st.first_group=Clock::now();
  uint64_t frames=0;
  while(!failed.load(std::memory_order_relaxed)&&Clock::now()<end){
   chunk();
@@ -277,12 +283,14 @@ static void codec_control(const Config& c,const Corpus& d,int id,Clock::time_poi
  st.dec=reverse?frames:0;
  if(c.checksum)st.hash=last;
 }
-static void worker(int id,const Config&c,const Corpus&d,const std::vector<cpu::LogicalCpu>& cpus,const Clock::time_point&shared_start,Stats&st,Live&live,std::atomic<int>&ready,std::atomic<bool>&go,std::atomic<bool>&failed){try{
+static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::vector<cpu::LogicalCpu>& cpus,const Clock::time_point&shared_start,Stats&st,Live&live,std::atomic<int>&ready,std::atomic<bool>&go,std::atomic<bool>&failed){try{
  if(!cpus.empty()){
   const auto& target=cpus.at(id);
   st.pinned=cpu::pin_current_thread(target);
   if(st.pinned)st.selected_cpu=cpu::cpu_id(target);
  }
+ const Corpus private_copy=c.private_corpus?shared_corpus:Corpus{};
+ const auto& d=c.private_corpus?private_copy:shared_corpus;
  if(c.pipeline=="codec"||c.pipeline=="g711"){
   luminor_set_flags(engine_flags(c.backend));
   ready++;while(!go.load())std::this_thread::yield();
@@ -291,7 +299,7 @@ static void worker(int id,const Config&c,const Corpus&d,const std::vector<cpu::L
  }
  std::vector<Channel> ch;
  const bool scheduler=c.pipeline=="scheduler";
- for(int i=id;i<c.calls;i+=c.workers)ch.emplace_back(i,!scheduler);
+ for(int i=id;i<c.calls;i+=c.workers)ch.emplace_back(c.channel_offset+i*c.channel_stride,!scheduler);
  int phases=c.mode=="realtime"&&c.traffic=="staggered"?c.ptime:1;
  std::vector<std::vector<Channel*>> buckets(phases);for(size_t i=0;i<ch.size();i++)buckets[i%phases].push_back(&ch[i]);
  std::vector<Channel*> group;group.reserve(16);int bs=is_multi(c.backend)?c.batch:1;
@@ -371,6 +379,7 @@ static void worker(int id,const Config&c,const Corpus&d,const std::vector<cpu::L
      const auto done=Clock::now();
      const int count=n*(forward+reverse);
      const double ms=ms_between(due,done);
+     if(!st.packets)st.first_group=group_start;
      st.last_completion=done;
      st.packets+=count;
      if(done>end)st.drain_packets+=count;
@@ -428,6 +437,10 @@ static Config parse(int argc,char**argv){
   else if(k=="--pipeline")c.pipeline=v;
   else if(k=="--timer")c.timer=v;
   else if(k=="--scheduler-work")c.scheduler_work=stoi(v);
+  else if(k=="--channel-offset")c.channel_offset=stoi(v);
+  else if(k=="--channel-stride")c.channel_stride=stoi(v);
+  else if(k=="--sync-start-ns")c.sync_start_ns=stoll(v);
+  else if(k=="--private-corpus")c.private_corpus=flag();
   else if(k=="--telemetry")c.telemetry=flag();
   else if(k=="--checksum")c.checksum=flag();
   else throw std::runtime_error("Unknown argument: "+k);
@@ -439,7 +452,8 @@ static Config parse(int argc,char**argv){
     (c.traffic!="staggered"&&c.traffic!="aligned")||
     (c.audio!="synthetic"&&c.audio!="silence"&&c.audio!="wav")||
     (c.direction!="both"&&c.direction!="encode"&&c.direction!="decode")||
-    c.scheduler_work<0||c.scheduler_work>100000||
+    c.scheduler_work<0||c.scheduler_work>100000||c.channel_offset<0||c.channel_offset>20000||
+    c.channel_stride<1||c.channel_stride>64||c.sync_start_ns<0||
     (c.pipeline!="full"&&c.pipeline!="channel"&&c.pipeline!="codec"&&
      c.pipeline!="g711"&&c.pipeline!="scheduler")||
     (c.timer!="native"&&c.timer!="sleep"&&c.timer!="hybrid"))
@@ -498,6 +512,8 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"wake_p99_ms\":"<<latency(s.wake_hist,s.wakes,.99)
   <<",\"latency_overflow\":"<<s.hist.back()<<",\"measurement_wall_seconds\":"<<elapsed
   <<",\"admission_seconds\":"<<c.seconds<<",\"max_ms\":"<<(c.telemetry&&s.packets?std::to_string(s.max_ms):"null")
+  <<",\"measurement_start_ns\":"<<monotonic_ns(measured)
+  <<",\"measurement_end_ns\":"<<monotonic_ns(completed)
   <<",\"batch_mean\":"<<(s.batches?double(s.lanes)/s.batches:0)
   <<",\"checksum\":";
  if(c.checksum&&!scheduler)std::cout<<"\""<<std::hex<<s.hash<<std::dec<<"\"";
@@ -510,6 +526,8 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   const auto& x=stats[i];
   std::cout<<"{\"id\":"<<i<<",\"cpu_percent\":"<<100*x.cpu/elapsed
    <<",\"frames\":"<<(scheduler?0:x.enc+x.dec)<<",\"pinned\":"<<(x.pinned?"true":"false")
+   <<",\"first_group_ns\":"<<monotonic_ns(x.first_group)
+   <<",\"last_completion_ns\":"<<monotonic_ns(x.last_completion)
    <<",\"cpu_id\":";
   if(x.pinned)std::cout<<"\""<<x.selected_cpu<<"\"";else std::cout<<"null";
   std::cout<<"}";
@@ -534,6 +552,7 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
 
 int main(int argc,char**argv){
  try{
+  if(argc==2&&std::string(argv[1])=="--clock-ns"){std::cout<<monotonic_ns(Clock::now())<<"\n";return 0;}
   if(argc==2&&std::string(argv[1])=="--selftest-g711")return g711_selftest();
   if(argc==2&&std::string(argv[1])=="--selftest")return selftest(
 #if defined(LAB_STATIC_BACKEND)
@@ -579,7 +598,18 @@ int main(int argc,char**argv){
    throw;
   }
   while(ready<c.workers&&!failed)std::this_thread::sleep_for(milliseconds(2));
-  start=Clock::now()+milliseconds(50);
+  const auto ready_at=Clock::now();
+  start=ready_at+milliseconds(50);
+  if(c.sync_start_ns){
+   const int64_t lead=c.sync_start_ns-monotonic_ns(ready_at);
+   if(lead<duration_cast<nanoseconds>(milliseconds(10)).count()||
+      lead>duration_cast<nanoseconds>(seconds(10)).count()){
+    failed=true;go=true;
+    for(auto& t:threads)t.join();
+    throw std::runtime_error("Synchronized start must be 10 ms to 10 s after worker preparation");
+   }
+   start=ready_at+duration_cast<Clock::duration>(nanoseconds(lead));
+  }
   const auto measured=start+seconds(c.warmup);
   go=true;
   if(c.telemetry&&c.pipeline!="codec"&&c.pipeline!="g711"){

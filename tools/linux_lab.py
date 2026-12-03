@@ -219,9 +219,12 @@ def run(args, output):
 
     if args.itu_archive:
         targets = ["itu-annex-a-baseline", "itu-annex-a-fixed-wrap-o3"]
+    elif args.process_topology:
+        targets = ["lab-baseline"]
     else:
         targets = args.targets or list(VALIDATION_TARGETS)
-    if not args.itu_archive and not args.skip_validation and not set(VALIDATION_TARGETS) <= set(targets):
+    if not (args.itu_archive or args.process_topology or args.skip_validation
+            or set(VALIDATION_TARGETS) <= set(targets)):
         raise ValueError("validation requires the default build targets in --targets")
     plan = validate_plan(args.plan, set(targets)) if args.plan else []
     if args.smoke:
@@ -251,6 +254,13 @@ def run(args, output):
            output / "build.log", env=env)
 
     binaries = {name: build / "bin" / name for name in targets}
+    if args.process_topology:
+        command = ["python3", "tools/measure_process_topology.py", str(binaries["lab-baseline"]),
+                   "--output", str(output), "--repeat", str(args.topology_repeats)]
+        if args.source_metadata:
+            command.extend(["--source-metadata", str(args.source_metadata)])
+        record(command, output / "process-topology.log", env=env)
+        return
     if args.itu_archive:
         record(["python3", "tools/itu_annex_a.py", str(args.itu_archive),
                 "--engine", f"baseline={binaries[targets[0]]}",
@@ -342,6 +352,8 @@ def main():
     plan.add_argument("--plan", type=lambda value: Path(value).resolve())
     plan.add_argument("--matrix", action="store_true")
     plan.add_argument("--itu-archive", type=Path)
+    plan.add_argument("--process-topology", action="store_true")
+    parser.add_argument("--topology-repeats", type=int, default=3)
     parser.add_argument("--family", action="append", default=[])
     parser.add_argument("--variant", action="append", default=[])
     parser.add_argument("--train-seconds", type=int, default=3)

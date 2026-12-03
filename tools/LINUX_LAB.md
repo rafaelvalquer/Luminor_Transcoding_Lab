@@ -14,6 +14,8 @@ O primeiro comando usa a imagem `luminor-transcoding-lab:debian13`, criada a par
 
 Para o ensaio de equivalência dos vetores oficiais Annex A no Docker, salve o ZIP da edição 06/2012 em `build/itu-g729-2012.zip` e execute `python tools/platform_lab.py docker --itu-archive build/itu-g729-2012.zip --compiler clang --sanitizers`. A coleta grava `output/itu-annex-a.json`. [EXP-048](../experiments/EXP-048.md)
 
+O ensaio de processos sincronizados roda com `python tools/platform_lab.py docker --process-topology --topology-repeats 3`. Ele usa os pares SMT e L3 expostos ao contêiner e salva os dados em `output/process-topology-*/`. [EXP-049](../experiments/EXP-049.md)
+
 ## AWS Intel Xeon
 
 ```powershell

@@ -37,6 +37,10 @@ def main(binary):
         frames = result['encodes'] + result['decodes']
         elapsed = result['measurement_wall_seconds']
         assert elapsed >= result['admission_seconds'], result
+        start, end = result['measurement_start_ns'], result['measurement_end_ns']
+        assert math.isclose(elapsed, (end - start) / 1e9, abs_tol=1e-8), result
+        for worker in result['workers']:
+            assert start <= worker['first_group_ns'] <= worker['last_completion_ns'] <= end, result
         assert math.isclose(result['fps'], frames / elapsed, rel_tol=1e-9), result
         assert math.isclose(result['cpu_us_per_frame'], 1e6 * result['cpu_seconds'] / frames, rel_tol=1e-9), result
         assert result['p99_ms'] is None and result['checksum'] is None, result

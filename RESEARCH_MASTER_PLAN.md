@@ -3,7 +3,7 @@
 | Linha | Estado da primeira etapa | Evidência |
 |---|---|---|
 | Integridade | Runner, G.711 exaustivo, controles de pipeline, temporização e nova busca de capacidade implementados | [Auditoria](BENCHMARK_INTEGRITY_AUDIT.md), [resultados](PERFORMANCE_RESULTS.md) |
-| Arquitetura e afinidade | Topologia Windows/Linux e triagem Ryzen de um e dois workers | [Topologia](CPU_TOPOLOGY_RESEARCH.md), [escalabilidade](MULTICORE_SCALABILITY_REPORT.md) |
+| Arquitetura e afinidade | Topologia Windows/Linux, triagem Ryzen de um e dois workers e confirmação com 90 ensaios sincronizados | [Topologia](CPU_TOPOLOGY_RESEARCH.md), [escalabilidade](MULTICORE_SCALABILITY_REPORT.md) |
 | Compilação | Matriz opt-in, especialização estática, instrumentação PGO e validação cruzada | [Matriz](COMPILER_OPTIMIZATION_REPORT.md), [overhead estrutural](SCALAR_OVERHEAD_ANALYSIS.md) |
 | Algoritmos | Revisão de pitch e codebooks, prova local da transformação Phi, ablação experimental | [Matemática](G729_MATHEMATICAL_ANALYSIS.md), [literatura](SCIENTIFIC_LITERATURE_REVIEW.md) |
 | Qualidade | Comparação byte a byte com o bcg729 nos ambientes executados | [Validação](AUDIO_QUALITY_VALIDATION.md) |

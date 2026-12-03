@@ -20,7 +20,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 PULSE_PAIRS_FAMILIES = (
     "pulse-pairs-avx2", "pulse-pairs-fused", "pulse-pairs-direct", "pulse-pairs-sparse",
-    "pulse-pairs-first", "pulse-pairs-compact", "pulse-pairs-indexed",
+    "pulse-pairs-first", "pulse-pairs-compact", "pulse-pairs-indexed", "pulse-pairs-target",
 )
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)

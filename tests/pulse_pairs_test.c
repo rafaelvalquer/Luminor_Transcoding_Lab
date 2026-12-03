@@ -1,4 +1,5 @@
 #include "pulse_pairs_avx2.h"
+#include "fixed_target_avx2.h"
 
 #include <stdio.h>
 
@@ -41,8 +42,25 @@ int main(void)
         puts("SKIP AVX2 unavailable");
         return 0;
     }
-    uint32_t random = 174;
+    uint32_t random = 174, target_random = 287;
     for (int trial = 0; trial < 4096; ++trial) {
+        int16_t target[LUM_FIXED_SIZE], impulse[LUM_FIXED_SIZE];
+        int32_t correlations[LUM_FIXED_SIZE];
+        for (int i = 0; i < LUM_FIXED_SIZE; ++i) {
+            target[i] = trial == 0 ? INT16_MIN : (int16_t)((int32_t)(next_random(&target_random) >> 16) - 32768);
+            impulse[i] = trial == 0 ? INT16_MIN : (int16_t)((int32_t)(next_random(&target_random) >> 16) - 32768);
+        }
+        lum_fixed_target_avx2(target, impulse, correlations);
+        for (int lag = 0; lag < LUM_FIXED_SIZE; ++lag) {
+            uint32_t expected = 0;
+            for (int i = lag; i < LUM_FIXED_SIZE; ++i) {
+                expected += (uint32_t)((int32_t)target[i] * impulse[i - lag]);
+            }
+            if ((uint32_t)correlations[lag] != expected) {
+                fprintf(stderr, "Fixed target correlation mismatch in trial %d, lag %d\n", trial, lag);
+                return 1;
+            }
+        }
         int32_t phi[40][40];
         int32_t blocks[2][8][8];
         int16_t row_corr[8], col_corr[8];
@@ -78,6 +96,6 @@ int main(void)
             }
         }
     }
-    puts("PASS AVX2: 8192 two-track searches per variant (524288 pairs)");
+    puts("PASS AVX2: 163840 target correlations and 8192 two-track searches per variant");
     return 0;
 }

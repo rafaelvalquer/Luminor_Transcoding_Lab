@@ -310,7 +310,28 @@ def make_fixed_wrap(base, tree):
     source = '''#ifdef LUM_PULSE_PAIRS
 #include "pulse_pairs_avx2.h"
 #endif
+#ifdef LUM_FIXED_TARGET_AVX2
+#include "fixed_target_avx2.h"
+#endif
 ''' + source
+    target_header = '\t/* compute on 32 bits and get the maximum */'
+    source = replace(source, target_header, target_header + '''
+#ifdef LUM_FIXED_TARGET_AVX2
+\t_Static_assert(L_SUBFRAME == LUM_FIXED_SIZE, "Fixed target size must match the codec subframe");
+\tconst int use_fixed_target_avx2 = __builtin_cpu_supports("avx2");
+\tif (use_fixed_target_avx2) lum_fixed_target_avx2(fixedCodebookTargetSignal, impulseResponse, correlationSignal32);
+#endif''')
+    target_dot = '''\t\tcorrelationSignal32[n] = 0;
+\t\tfor (i=n; i<L_SUBFRAME; i++) {
+\t\t\tcorrelationSignal32[n] = MAC16_16(correlationSignal32[n], fixedCodebookTargetSignal[i], impulseResponse[i-n]);
+\t\t}'''
+    source = replace(source, target_dot, '''#ifdef LUM_FIXED_TARGET_AVX2
+\t\tif (!use_fixed_target_avx2) {
+#endif
+''' + target_dot + '''
+#ifdef LUM_FIXED_TARGET_AVX2
+\t\t}
+#endif''')
     anchor = '\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi);'
     source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS
 \tconst int use_pulse_pairs = __builtin_cpu_supports("avx2");

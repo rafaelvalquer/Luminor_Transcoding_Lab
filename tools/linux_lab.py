@@ -185,6 +185,10 @@ def run_matrix(args, source, output, cc, cxx, env):
         flags.extend(["--source-metadata", str(args.source_metadata)])
     if args.training_wav:
         flags.extend(["--training-wav", str(args.training_wav)])
+    if args.sanitizers:
+        if set(args.family) != {"fixed-wrap"}:
+            raise ValueError("--matrix --sanitizers requires --family fixed-wrap")
+        flags.append("--fixed-wrap-ubsan")
     try:
         record(["python3", "tools/compiler_matrix.py", *flags], output / "compiler-matrix.log", env=env)
     finally:

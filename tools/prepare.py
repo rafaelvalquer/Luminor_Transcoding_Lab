@@ -1,9 +1,9 @@
 """Fetch pinned upstream, preserve baseline, generate experimental source tree."""
 import pathlib, urllib.request, zipfile, shutil, hashlib, re, sys, os
 ROOT=pathlib.Path(__file__).resolve().parents[1]; V=ROOT/'vendor'; SHA='faaa895862165acde6df8add722ba4f85a25007d'; URL=f'https://codeload.github.com/BelledonneCommunications/bcg729/zip/{SHA}'
-def replace(s,a,b):
-    if s.count(a)!=1: raise RuntimeError('Unexpected upstream pattern: '+a[:90])
-    return s.replace(a,b,1)
+def replace(s,a,b,count=1):
+    if s.count(a)!=count: raise RuntimeError('Unexpected upstream pattern: '+a[:90])
+    return s.replace(a,b,count)
 
 SEARCH_DISPATCH = '''#include "luminor_runtime.h"
 #ifdef LUM_STATIC_FLAGS
@@ -126,6 +126,61 @@ def instrument(tree,candidate=False):
             if n!=1:raise RuntimeError(f'Profiler: unexpected definition {filename}:{name}, matches={n}')
         p.write_text(s,encoding='utf-8')
 
+def make_fixed_wrap(base, tree):
+    if tree.exists():
+        shutil.rmtree(tree)
+    shutil.copytree(base, tree)
+    replacements = {
+        'adaptativeCodebookSearch.c': [
+            ('MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j])',
+             'lum_wrap_mac_q(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j], 12)'),
+        ],
+        'LSPQuantization.c': [
+            ('MAC16_16(acc, difftargetVectorL1, difftargetVectorL1)',
+             'lum_wrap_mac32(acc, difftargetVectorL1, difftargetVectorL1)'),
+            *[(f'MAC16_16(acc, difftargetVectorL1L{band}, MULT16_16_Q11(difftargetVectorL1L{band}, weights[j]))',
+               f'lum_wrap_mac32(acc, difftargetVectorL1L{band}, MULT16_16_Q11(difftargetVectorL1L{band}, weights[j]))')
+              for band in (2, 3)],
+        ],
+        'gainQuantization.c': [
+            ('SHL32(gc, 14)', 'lum_wrap_shift32(gc, 14)'),
+            ('SHL32((word32_t)gp, 14)', 'lum_wrap_shift32(gp, 14)'),
+            *[(f'SSHL64(numerator,{shift})', f'lum_wrap_shift64(numerator, {shift})') for shift in (9, 14)],
+            ('SHL64(numerator, numeratorNorm),shiftedDenominator',
+             'lum_wrap_shift64(numerator, numeratorNorm),shiftedDenominator', 2),
+            ('SHL((word32_t)(DIV64(SHL64(numerator, numeratorNorm), denominator)), 9-numeratorNorm)',
+             'lum_wrap_shift32((word32_t)(DIV64(lum_wrap_shift64(numerator, numeratorNorm), denominator)), 9-numeratorNorm)'),
+            ('SHL((word32_t)(DIV64(SHL64(numerator, numeratorNorm), denominator)), 14-numeratorNorm)',
+             'lum_wrap_shift32((word32_t)(DIV64(lum_wrap_shift64(numerator, numeratorNorm), denominator)), 14-numeratorNorm)'),
+        ],
+        'vad.c': [
+            *[(f'SUB32(g729Log2_Q0Q16({energy}), (((int32_t)autoCorrelationCoefficientsScale)<<16))',
+               f'SUB32(g729Log2_Q0Q16({energy}), (int32_t)autoCorrelationCoefficientsScale * INT32_C(65536))')
+              for energy in ('autoCorrelationCoefficients[0]+1', 'acc')],
+            ('MAC16_32_Q14(acc, lowBandFilter[i], autoCorrelationCoefficients[i])',
+             'lum_wrap_mac_q(acc, lowBandFilter[i], autoCorrelationCoefficients[i], 14)'),
+        ],
+        'dtx.c': [
+            ('(int32_t)(residualEnergyScale<<16)', '((int32_t)residualEnergyScale * INT32_C(65536))'),
+            ('SHL(LPCoefficients[j-1],9)', '((int32_t)LPCoefficients[j-1] * INT32_C(512))'),
+        ],
+    }
+    for filename, edits in replacements.items():
+        path = tree / 'src' / filename
+        source = path.read_text(encoding='utf-8')
+        prefix = ''
+        if filename == 'LSPQuantization.c':
+            # The same expressions appear in a separate noise quantizer.
+            start = source.index('void LSPQuantization(')
+            prefix, source = source[:start], source[start:]
+        for edit in edits:
+            source = replace(source, *edit)
+        source = prefix + source
+        if 'lum_wrap_' in source:
+            source = replace(source, '#include "basicOperationsMacros.h"',
+                             '#include "basicOperationsMacros.h"\n#include "fixed_wrap.h"')
+        path.write_text(source, encoding='utf-8')
+
 def main():
     V.mkdir(exist_ok=True); base=V/'bcg729-baseline'; candidate=V/'bcg729-candidate'; archive=V/'bcg729.zip'
     if not base.exists():
@@ -139,6 +194,7 @@ def main():
         (V/f'bcg729-{SHA}').rename(base)
     if not (base/'src/encoder.c').exists(): raise RuntimeError('Missing upstream encoder')
     patch(base,candidate)
+    make_fixed_wrap(base,V/'bcg729-fixed-wrap')
     profile=V/'bcg729-profile'
     if profile.exists():shutil.rmtree(profile)
     shutil.copytree(base,profile)

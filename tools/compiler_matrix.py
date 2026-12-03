@@ -24,6 +24,7 @@ FAMILIES = {
     "pitch-static": ("avx2-pitch",),
     "combined-static": ("avx2-combined",),
     "phi-hoist": ("scalar",),
+    "fixed-wrap": ("baseline",),
 }
 VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -99,6 +100,8 @@ class MatrixRun:
                  "-DLAB_BUILD_MATRIX=OFF", "-DLAB_BUILD_RESEARCH_MATRIX=ON",
                  f"-DLAB_PGO_DIR={self.profiles}", f"-DLAB_PGO_GENERATE={'ON' if generate else 'OFF'}",
                  f"-DLAB_PGO_USE={'ON' if use else 'OFF'}", f"-DLAB_RESEARCH_LTO_JOBS={args.lto_jobs}"]
+        if args.fixed_wrap_ubsan:
+            flags.append("-DLAB_RESEARCH_FIXED_WRAP_UBSAN=ON")
         if args.tune:
             flags.append(f"-DLAB_RESEARCH_NATIVE_TUNE={args.tune}")
         if args.vector_width:
@@ -152,6 +155,10 @@ class MatrixRun:
         self.compile(f"build-{kind}", f"lab-{kind}", f"codec-trace-{kind}")
         trace = self.output / "trial.trace"
         runner_sha256 = digest(self.executable(f"lab-{kind}").read_bytes())
+        if kind == "fixed-wrap-o3":
+            self.compile("build-fixed-wrap-edges", "fixed-wrap-test")
+            self.run("test-fixed-wrap-edges", self.executable("fixed-wrap-test"))
+            self.run("selftest-fixed-wrap", self.executable(f"lab-{kind}"), "--selftest")
         for mode in modes:
             self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
             data = trace.read_bytes()
@@ -196,6 +203,8 @@ class MatrixRun:
                 reason = None
                 if family == "phi-hoist" and variant != "o3":
                     reason = "Phi ablation is O3 only"
+                elif family == "fixed-wrap" and variant != "o3":
+                    reason = "Fixed-width arithmetic ablation is O3 only"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
                 elif variant.endswith("lto") and support["ipo"] not in ("ON", "TRUE", "YES", "1"):
@@ -250,11 +259,15 @@ def main():
     parser.add_argument("--source-metadata", type=Path, help="source.json from an exported lab snapshot")
     parser.add_argument("--cc")
     parser.add_argument("--cxx")
+    parser.add_argument("--fixed-wrap-ubsan", action="store_true",
+                        help="use non-recovering UBSan for the fixed-wrap binaries")
     parser.add_argument("--tune", help="optional -mtune value for Native and PGO builds")
     parser.add_argument("--vector-width", choices=("128", "256", "512"), help="preferred Native and PGO vector width")
     args = parser.parse_args()
     if args.train_seconds > 3600:
         parser.error("--train-seconds must be at most 3600")
+    if args.fixed_wrap_ubsan and (not args.family or "fixed-wrap" not in args.family):
+        parser.error("--fixed-wrap-ubsan requires --family fixed-wrap")
     try:
         run = MatrixRun(args)
         print(run.output, flush=True)

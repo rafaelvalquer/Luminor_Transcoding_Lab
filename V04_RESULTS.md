@@ -32,6 +32,8 @@ A instância apresentou Debian 13, GCC 14.2 e o modelo Xeon Platinum 8259CL. Os 
 
 Na série de codificação, média, desvio padrão amostral e coeficiente de variação de CPU foram 20,013 µs, 0,089 µs e 0,44% para B1 e 19,018 µs, 0,092 µs e 0,48% para a fundida. O P95 e o P99 entre repetições foram 20,156 e 20,170 µs no B1 e 19,161 e 19,180 µs na fundida. O arquivo `metrics.csv` conserva as execuções individuais. Os manifestos e resumos JSON registram as flags, compilador, SHA-256 dos executáveis, topologia, configuração, afinidade e estatísticas.
 
+A sessão SSH inicial caiu depois de cinco pares completos do bidirecional com um worker. Esses cinco pares foram preservados. A retomada usa um processo remoto independente da conexão, repete a verificação SHA-256 dos binários e do WAV e continua a alternância no sexto par pela opção `--start-repetition`. O consolidado mantém a identificação de cada série bruta e permite verificar separadamente o ganho antes e depois da pausa.
+
 O hardware virtual se identifica como `t3.micro` no Lightsail. A opção `--aws-full-cpu` remove a quota Linux do laboratório. O perfil disponível na VM não permite consultar `lightsail:GetInstanceMetricData` para medir o saldo de burst. O ambiente também não expõe PMU do núcleo nem frequência efetiva via `cpufreq`. As comparações descrevem as janelas observadas na VM. [Métricas de burst do Lightsail](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-viewing-instance-burst-capacity.html)
 
 ## Capacidade em tempo real
@@ -50,6 +52,8 @@ No Docker sobre o Ryzen, Debian 13 e GCC 14.2 testaram o mesmo WAV inglês e o m
 | Bidirecional | 7,167 | 6,988 | 6,740 | 3,60% [3,20%, 4,36%] |
 
 Frente a B1, a economia pareada da fundida foi 2,58% em codificação e 2,33% no bidirecional. Para a combinada, foi 6,94% [6,06%, 8,01%] e 5,71% [5,58%, 6,55%]. No bidirecional, a mediana de throughput foi de 139.519 para 148.346 quadros/s. Essa comparação alinha compilador e WAV entre as arquiteturas. O Ryzen rodou em Docker, e a duração em cada repetição foi menor que na campanha AWS. Registros em `results/docker-linux-amd-5950x/run-20261203T200614Z-860d11d3/output/`.
+
+No Ryzen Windows com o corpus em português, dez rodadas de cinco segundos e dois segundos de aquecimento reproduziram a vantagem da combinada. Ela economizou 7,21% [5,26%, 9,12%] em codificação e 4,63% [1,02%, 6,23%] no bidirecional frente a B1. A fundida economizou 4,04% [2,86%, 5,81%] e 1,61% [−0,45%, 3,79%], respectivamente. Os ganhos pareados de throughput da combinada foram 6,63% e 5,91%. Todos os braços usaram o mesmo fingerprint `f0ab0b60a4056c6d`. Os registros estão em `results/windows-amd-5950x/v04-portuguese-throughput/`.
 
 ## Integridade de voz e estado
 

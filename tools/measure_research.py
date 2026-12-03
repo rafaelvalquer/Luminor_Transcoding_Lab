@@ -170,6 +170,8 @@ def main():
     parser.add_argument('--environment', required=True,
                         choices=('windows-amd-5950x', 'docker-linux-amd-5950x', 'aws-intel-8259cl'))
     parser.add_argument('--repeat', type=int, default=3)
+    parser.add_argument('--start-repetition', type=int, default=1,
+                        help='continue an interrupted series with the original trial numbers and order')
     parser.add_argument('--seconds', type=int, default=3)
     parser.add_argument('--warmup', type=int, default=1)
     parser.add_argument('--seed', type=int, default=174)
@@ -183,7 +185,7 @@ def main():
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
-    if args.repeat < 1 or not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 120:
+    if min(args.repeat, args.start_repetition) < 1 or not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 120:
         parser.error('Invalid repeat or duration')
     if args.wav and not args.wav.is_file():
         parser.error(f'WAV not found: {args.wav}')
@@ -255,7 +257,7 @@ def main():
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
         writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
-        for rep in range(1, args.repeat + 1):
+        for rep in range(args.start_repetition, args.start_repetition + args.repeat):
             for name in order if rep % 2 else reversed(order):
                 config = {'backend': 'baseline', 'calls': 200, 'workers': 1, 'seconds': args.seconds,
                           'warmup': args.warmup, 'direction': 'both', 'mode': 'throughput', 'law': 'pcma',

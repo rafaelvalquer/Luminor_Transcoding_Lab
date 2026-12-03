@@ -150,7 +150,8 @@ def cases(group, machine):
                    for variant in ('lto', 'native-lto')
                    for left, right in (('avx2', 'fused'), ('fused', 'direct'), ('fused', 'sparse'),
                                        ('fused', 'first'), ('fused', 'compact'), ('fused', 'indexed'),
-                                       ('compact', 'indexed'), ('fused', 'target'))]
+                                       ('compact', 'indexed'), ('fused', 'target'), ('fused', 'indexed-target'),
+                                       ('indexed', 'indexed-target'), ('target', 'indexed-target'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},

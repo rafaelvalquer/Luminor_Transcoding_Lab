@@ -18,6 +18,8 @@ O ensaio de processos sincronizados roda com `python tools/platform_lab.py docke
 
 O ensaio de temporização sem codec roda com `python tools/platform_lab.py docker --scheduler --scheduler-repeats 3`. Ele compara cinco modos de espera com afinidade física e salva os dados em `output/docker-linux-amd-5950x/scheduler-*/`. No Windows, execute `python tools/measure_research.py scheduler --build-dir build --environment windows-amd-5950x --repeat 3` com `lab-baseline` compilado nesse diretório.
 
+`python tools/platform_lab.py docker --soa --soa-repeats 3` valida o trace e compara MC4, MC8 e MC16 com o controle que reconstrói a janela a cada quadro e com o bcg729 LTO portátil. Os resultados estão em `output/docker-linux-amd-5950x/soa-*/`.
+
 ## AWS Intel Xeon
 
 ```powershell
@@ -29,9 +31,9 @@ A descoberta consulta o host pelo alias SSH `luminor-sbc-lab` e salva o inventá
 
 `--provision` baixa pacotes Debian para o diretório da execução e extrai G++, CMake e Ninja em uma toolchain privada. A versão de G++ acompanha o GCC instalado no host. Os pacotes e respectivos hashes ficam registrados. A compilação usa um job por padrão. A validação e o teste de uma chamada ocorrem em um escopo transitório com quota de 25% de uma CPU e prioridade reduzida. Os serviços de gestão do SBC e PostgreSQL estavam ativos na descoberta inicial. O teste verifica o funcionamento sob essa quota. A homologação de throughput e SMT exige uma janela de carga adequada.
 
-A descoberta de 2 de dezembro de 2026 confirmou Debian 13.8, kernel `6.12.116+deb13-cloud-amd64`, KVM, Xeon Platinum 8259CL, duas CPUs lógicas no mesmo núcleo apresentado pela VM, 939 MiB de RAM e ausência de swap. O Linux expôs AVX2 e as extensões AVX-512 F, DQ, CD, BW e VL. O GCC 14.2 selecionou `skylake-avx512` com `-march=native` e indicou VNNI desativado. A execução das instruções e o desempenho ainda aguardam validação nativa. G++, Clang, CMake, Ninja e perf estavam ausentes do PATH. A revisão automática do Codex bloqueou o envio do snapshot e do script de provisionamento, então a execução da toolchain privada na AWS segue pendente.
+A descoberta confirmou Debian 13.8, kernel `6.12.116+deb13-cloud-amd64`, KVM, Xeon Platinum 8259CL, duas CPUs lógicas no mesmo núcleo apresentado pela VM, 939 MiB de RAM e ausência de swap. O Linux expôs AVX2 e as extensões AVX-512 F, DQ, CD, BW e VL. O GCC 14.2 selecionou `skylake-avx512` com `-march=native` e indicou VNNI desativado. Com a autorização de transferência, a toolchain privada passou pelo build, os seis testes nativos, os dez testes Python, a validação diferencial e o smoke de uma chamada. O wrapper do G++ usa o plugin e os executáveis LTO da mesma versão do GCC do sistema.
 
-Os modos `--plan` e `--matrix` da AWS usam o mesmo limite transitório e um job de compilação. Os dados ficam disponíveis para triagem e validação em seus arquivos brutos, fora da classificação de desempenho do frontend.
+Os modos `--plan` e `--matrix` da AWS usam o mesmo limite transitório e um job de compilação. Os dados limitados servem à triagem. Durante uma janela autorizada, `--aws-full-cpu` remove a quota do laboratório e mantém a prioridade reduzida e um job. `--matrix-benchmark 10` mede as builds validadas com dez repetições de CPU por quadro e throughput. Os perfis GCC são arquivados em `output/matrix/profiles.tar.gz` para preservar seus nomes durante a coleta para Windows.
 
 ## Seleção de configurações e testes
 

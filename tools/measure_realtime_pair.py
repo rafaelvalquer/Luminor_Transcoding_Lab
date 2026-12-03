@@ -20,10 +20,13 @@ def main():
     parser.add_argument('--calls', type=int, action='append', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--cpu-budget', type=float, default=85)
+    parser.add_argument('--confirm-seconds', type=int, default=30)
     args = parser.parse_args()
     loads = sorted(set(args.calls))
     if loads[0] <= 0 or loads[-1] > 20000 or not 0 < args.cpu_budget <= 100:
         parser.error('Invalid loads or CPU budget')
+    if not 5 <= args.confirm_seconds <= 3600:
+        parser.error('Confirmation requires 5 to 3600 seconds')
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
     args.output.mkdir(parents=True)
     corpus = None
@@ -68,14 +71,21 @@ def main():
 
     manifest = {'engines': {name: digest(path) for name, path in engines.items()},
                 'wav_sha256': digest(args.wav), 'cpu_budget': args.cpu_budget, 'screen_seconds': 5,
-                'confirmation_seconds': 30, 'repetitions': 3, 'offered_calls': loads}
+                'confirmation_seconds': args.confirm_seconds, 'repetitions': 3, 'offered_calls': loads}
     (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     screen = {calls: sample('screen', calls, 5) for calls in loads}
-    selected = {name: max((calls for calls in loads if all(r['pass'] for r in screen[calls][name])), default=None)
-                for name in engines}
-    validation = {calls: sample('confirm', calls, 30) for calls in sorted(set(selected.values()) - {None})}
-    passed = {name: max((calls for calls, records in validation.items() if all(r['pass'] for r in records[name])),
-                        default=None) for name in engines}
+    validation = {}
+    passed = dict.fromkeys(engines)
+    for calls in reversed(loads):
+        if all(value is not None for value in passed.values()):
+            break
+        if not any(passed[name] is None and all(row['pass'] for row in screen[calls][name]) for name in engines):
+            continue
+        records = sample('confirm', calls, args.confirm_seconds)
+        validation[calls] = records
+        for name, rows in records.items():
+            if passed[name] is None and all(row['pass'] for row in rows):
+                passed[name] = calls
     summary = {**manifest, 'corpus_fnv1a64': corpus, 'screen': screen, 'confirmation': validation,
                'confirmed_sustainable_calls': passed}
     (args.output / 'summary.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')

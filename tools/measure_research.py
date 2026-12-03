@@ -174,6 +174,7 @@ def main():
     parser.add_argument('--wav-spread', action='store_true', help='distribute stream starts over the WAV')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
+    parser.add_argument('--matrix-workers', type=int, choices=(1, 2), help='override the compiler matrix placement')
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
@@ -184,6 +185,8 @@ def main():
         parser.error(f'WAV not found: {args.wav}')
     if args.wav_spread and not args.wav:
         parser.error('--wav-spread requires --wav')
+    if args.matrix_workers and args.group != 'compiler':
+        parser.error('--matrix-workers requires the compiler experiment')
     bin_dir = (args.build_dir / 'bin').resolve()
     suffix = '.exe' if os.name == 'nt' else ''
 
@@ -261,6 +264,9 @@ def main():
                 config.update(available[name])
                 if args.direction:
                     config['direction'] = args.direction
+                if args.matrix_workers:
+                    config.update(workers=args.matrix_workers, calls=200 * args.matrix_workers,
+                                  affinity='smt' if args.matrix_workers == 2 else 'physical')
                 exe = config.pop('binary', 'lab-baseline')
                 command = [str(binary(exe))]
                 for key, value in config.items():
@@ -272,8 +278,9 @@ def main():
                 process.check_returncode()
                 events = [json.loads(line) for line in process.stdout.splitlines()]
                 metrics = next(event for event in events if event.pop('type', None) == 'result')
-                if args.group == 'scheduler' and not all(worker['pinned'] for worker in metrics['workers']):
-                    raise RuntimeError(f'{trial_id}: physical affinity could not be applied')
+                if (args.group == 'scheduler' or args.matrix_workers) and not all(
+                        worker['pinned'] for worker in metrics['workers']):
+                    raise RuntimeError(f"{trial_id}: {config['affinity']} affinity could not be applied")
                 timestamp = datetime.now(timezone.utc).isoformat()
                 engine = name if args.group == 'compiler' else config['backend']
                 record = {'id': run_id + '-' + trial_id,
@@ -310,10 +317,11 @@ def main():
         comparison = paired([r['cpu_us_per_frame'] for r in records[left]],
                             [r['cpu_us_per_frame'] for r in records[right]], args.seed)
         comparisons[f'{left} / {right}'] = {'cpu_savings_fraction': comparison}
-        if args.group == 'topology':
+        if args.group in ('compiler', 'topology'):
             gains = [b['fps']/a['fps'] for a,b in zip(records[left], records[right], strict=True)]
-            comparisons[f'{left} / {right}'].update(
-                throughput_ratio=summarize(gains), two_worker_efficiency=summarize([g/2 for g in gains]))
+            comparisons[f'{left} / {right}']['throughput_ratio'] = summarize(gains)
+            if args.group == 'topology':
+                comparisons[f'{left} / {right}']['two_worker_efficiency'] = summarize([g/2 for g in gains])
     (directory / 'summary.json').write_text(
         json.dumps({'cases': summaries, 'paired_comparisons': comparisons}, indent=2), encoding='utf-8')
     print(directory.resolve())

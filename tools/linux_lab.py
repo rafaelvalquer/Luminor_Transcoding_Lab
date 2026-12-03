@@ -204,7 +204,8 @@ def run_matrix(args, source, output, cc, cxx, env):
                    output / "matrix-benchmark-runner.log", env=env)
             command = ["python3", "tools/measure_research.py", "compiler", "--build-dir", str(build),
                        "--environment", args.environment, "--output", str(output),
-                       "--repeat", str(args.matrix_benchmark), "--seconds", "2"]
+                       "--repeat", str(args.matrix_benchmark), "--seconds", str(args.matrix_seconds),
+                       "--warmup", str(args.matrix_warmup)]
             if args.source_metadata:
                 command.extend(["--source-metadata", str(args.source_metadata)])
             if args.matrix_wav:
@@ -224,7 +225,14 @@ def run_matrix(args, source, output, cc, cxx, env):
                 raise ValueError("No validated builds match the paired compiler benchmark")
             for case in selected:
                 command.extend(["--case", case])
-            if args.matrix_direction:
+            if args.matrix_workers:
+                for workers in dict.fromkeys(args.matrix_workers):
+                    for direction in dict.fromkeys(args.matrix_direction or ["encode"]):
+                        placement = f"{workers}w-{direction}"
+                        record([*command, "--matrix-workers", str(workers), "--direction", direction,
+                                "--output", str(output / placement)],
+                               output / f"matrix-benchmark-{placement}.log", env=env)
+            elif args.matrix_direction:
                 for direction in dict.fromkeys(args.matrix_direction):
                     record([*command, "--direction", direction, "--output", str(output / direction)],
                            output / f"matrix-benchmark-{direction}.log", env=env)
@@ -440,6 +448,10 @@ def main():
                         help="measure validated baseline configurations after compiling the matrix")
     parser.add_argument("--matrix-direction", action="append", choices=("encode", "decode", "both"),
                         help="run the matrix benchmark separately for each selected direction")
+    parser.add_argument("--matrix-seconds", type=int, default=2)
+    parser.add_argument("--matrix-warmup", type=int, default=1)
+    parser.add_argument("--matrix-workers", type=int, action="append", choices=(1, 2),
+                        help="measure one physical worker or two SMT siblings in separate series")
     parser.add_argument("--matrix-wav", type=Path, help="voice evaluation WAV for the paired matrix benchmark")
     parser.add_argument("--source-metadata", type=lambda value: Path(value).resolve())
     parser.add_argument("--training-wav", type=lambda value: Path(value).resolve())
@@ -448,10 +460,14 @@ def main():
         parser.error("--jobs must be positive")
     if args.matrix_benchmark and (not args.matrix or args.matrix_benchmark < 0):
         parser.error("--matrix-benchmark requires --matrix and a positive repetition count")
+    if not 1 <= args.matrix_seconds <= 3600 or not 0 <= args.matrix_warmup <= 120:
+        parser.error("Invalid matrix measurement duration or warm-up")
     if args.matrix_direction and not args.matrix_benchmark:
         parser.error("--matrix-direction requires --matrix-benchmark")
     if args.matrix_wav and not args.matrix_benchmark:
         parser.error("--matrix-wav requires --matrix-benchmark")
+    if args.matrix_workers and not args.matrix_benchmark:
+        parser.error("--matrix-workers requires --matrix-benchmark")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     discover(output / "environment-before.json")

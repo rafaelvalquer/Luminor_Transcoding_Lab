@@ -35,6 +35,8 @@ A descoberta confirmou Debian 13.8, kernel `6.12.116+deb13-cloud-amd64`, KVM, Xe
 
 Os modos `--plan` e `--matrix` da AWS usam o mesmo limite transitório e um job de compilação. Os dados limitados servem à triagem. Durante uma janela autorizada, `--aws-full-cpu` remove a quota do laboratório e mantém a prioridade reduzida e um job. `--matrix-benchmark 10` mede as builds validadas com dez repetições de CPU por quadro e throughput. Os perfis GCC são arquivados em `output/matrix/profiles.tar.gz` para preservar seus nomes durante a coleta para Windows.
 
+Em uma matriz com `--matrix-benchmark`, passe `--dataset caminho-da-voz.wav` para avaliar o WAV nos pares e `--matrix-direction encode --matrix-direction both` para registrar as duas cargas separadamente. A seleção de entradas distribui os 12 fluxos pelo WAV e registra o hash tanto do arquivo quanto do corpus utilizado. `tools/prepare_voice_corpus.py` reúne clipes licenciados, alinha as junções a quadros de 10 ms e salva um manifesto dos recortes. [EXP-060](../experiments/EXP-060.md)
+
 ## Seleção de configurações e testes
 
 O conjunto padrão compila os binários necessários para CTest e `tools/verify.py`. Acrescente outros alvos à lista em `--targets` para executar a matriz opt-in. Use `--skip-validation` quando a triagem exigir um subconjunto dos alvos. As opções do CMake podem ser passadas com `--cmake-arg=-DCHAVE=VALOR`. Cada execução trabalha em um diretório novo. O treinamento e consumo de um perfil PGO devem ocorrer no mesmo diretório de build antes de um benchmark final, seguindo a matriz do laboratório.

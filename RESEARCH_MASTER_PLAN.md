@@ -3,6 +3,7 @@
 | Linha | Estado da primeira etapa | Evidência |
 |---|---|---|
 | Integridade | Runner, G.711 exaustivo, controles de pipeline, temporização e nova busca de capacidade implementados | [Auditoria](BENCHMARK_INTEGRITY_AUDIT.md), [resultados](PERFORMANCE_RESULTS.md) |
+| Scheduler | Cinco estratégias comparadas em 120 medições sem codec no Windows e no Docker | [Temporização e CPU](experiments/EXP-052.md) |
 | Arquitetura e afinidade | Topologia Windows/Linux, triagem Ryzen de um e dois workers e confirmação com 90 ensaios sincronizados | [Topologia](CPU_TOPOLOGY_RESEARCH.md), [escalabilidade](MULTICORE_SCALABILITY_REPORT.md) |
 | Compilação | Matriz opt-in, especialização estática, instrumentação PGO e validação cruzada | [Matriz](COMPILER_OPTIMIZATION_REPORT.md), [overhead estrutural](SCALAR_OVERHEAD_ANALYSIS.md) |
 | Algoritmos | Revisão de pitch e codebooks, fusão de Phi e três ablações de busca de pulsos com equivalência integral | [Matemática](G729_MATHEMATICAL_ANALYSIS.md), [literatura](SCIENTIFIC_LITERATURE_REVIEW.md), [fusão Phi](experiments/EXP-050.md), [busca por pista](experiments/EXP-051.md) |

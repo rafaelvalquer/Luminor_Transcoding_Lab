@@ -73,7 +73,7 @@ The same test was run with AddressSanitizer and UndefinedBehaviorSanitizer enabl
 
 ## Microbenchmark
 
-Environment: AMD EPYC 9V74 container host, GCC, AVX2 available.
+Environment: AMD EPYC 9V74 container host, Debian GCC 14.2.0, AVX2 available. The process was not pinned to an isolated CPU core; run-to-run spread is therefore retained in the report.
 
 The timed AVX2 path includes:
 

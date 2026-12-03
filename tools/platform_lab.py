@@ -31,7 +31,7 @@ def git_output(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT).decode("utf-8")
 
 
-def snapshot(output, plan, dataset, training_dataset):
+def snapshot(output, plan, dataset, training_dataset, itu_archive=None):
     archive = output / "source.tar.gz"
     dependencies = ROOT / "vendor" / "bcg729.zip"
     if not dependencies.is_file():
@@ -52,6 +52,8 @@ def snapshot(output, plan, dataset, training_dataset):
             bundle.add(dataset, arcname="datasets/input.wav")
         if training_dataset:
             bundle.add(training_dataset, arcname="datasets/pgo-training.wav")
+        if itu_archive:
+            bundle.add(itu_archive, arcname="datasets/itu-g729-2012.zip")
     metadata = {
         "git_head": git_output("rev-parse", "HEAD").strip(),
         "git_status": git_output("status", "--porcelain=v1").splitlines(),
@@ -59,6 +61,7 @@ def snapshot(output, plan, dataset, training_dataset):
         "bcg729_archive_sha256": file_hash(dependencies),
         "dataset_sha256": file_hash(dataset) if dataset else None,
         "training_dataset_sha256": file_hash(training_dataset) if training_dataset else None,
+        "itu_archive_sha256": file_hash(itu_archive) if itu_archive else None,
     }
     return archive, metadata
 
@@ -156,6 +159,7 @@ def main():
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--plan", type=lambda value: Path(value).resolve())
     profile.add_argument("--smoke", action="store_true")
+    profile.add_argument("--itu-archive", type=lambda value: Path(value).resolve())
     args, lab_args = parser.parse_known_args()
     if args.environment == "docker" and args.provision:
         parser.error("--provision applies to AWS only")
@@ -165,6 +169,8 @@ def main():
         lab_args.extend(["--plan", "research-plan.json"])
     if args.smoke:
         lab_args.append("--smoke")
+    if args.itu_archive:
+        lab_args.extend(["--itu-archive", "datasets/itu-g729-2012.zip"])
     if args.training_dataset:
         lab_args.extend(["--training-wav", "datasets/pgo-training.wav"])
     environment = "aws-intel-8259cl" if args.environment == "aws" else "docker-linux-amd-5950x"
@@ -176,7 +182,7 @@ def main():
         aws_discover(args, output)
         return
     lab_args.extend(["--environment", environment, "--run-id", run_id])
-    archive, metadata = snapshot(output, args.plan, args.dataset, args.training_dataset)
+    archive, metadata = snapshot(output, args.plan, args.dataset, args.training_dataset, args.itu_archive)
     if metadata["dataset_sha256"] and metadata["dataset_sha256"] == metadata["training_dataset_sha256"]:
         parser.error("--dataset and --training-dataset must use independent inputs")
     metadata.update({"environment": environment, "run_id": run_id, "linux_args": lab_args,

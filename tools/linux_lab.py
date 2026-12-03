@@ -217,8 +217,11 @@ def run(args, output):
         os.environ["PATH"] = env["PATH"]
         discover(output / "environment-toolchain.json")
 
-    targets = args.targets or list(VALIDATION_TARGETS)
-    if not args.skip_validation and not set(VALIDATION_TARGETS) <= set(targets):
+    if args.itu_archive:
+        targets = ["itu-annex-a-baseline", "itu-annex-a-fixed-wrap-o3"]
+    else:
+        targets = args.targets or list(VALIDATION_TARGETS)
+    if not args.itu_archive and not args.skip_validation and not set(VALIDATION_TARGETS) <= set(targets):
         raise ValueError("validation requires the default build targets in --targets")
     plan = validate_plan(args.plan, set(targets)) if args.plan else []
     if args.smoke:
@@ -235,7 +238,9 @@ def run(args, output):
               f"-DCMAKE_BUILD_TYPE={args.config}", f"-DCMAKE_C_COMPILER={cc}",
               f"-DCMAKE_CXX_COMPILER={cxx}", "-DLAB_BUILD_RESEARCH_MATRIX=ON",
               "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
-    if args.sanitizers:
+    if args.sanitizers and args.itu_archive:
+        config.append("-DLAB_RESEARCH_FIXED_WRAP_UBSAN=ON")
+    elif args.sanitizers:
         flags = "-fsanitize=address,undefined -fno-omit-frame-pointer"
         config.extend([f"-DCMAKE_C_FLAGS={flags}", f"-DCMAKE_CXX_FLAGS={flags}"])
     config.extend(args.cmake_arg)
@@ -246,6 +251,12 @@ def run(args, output):
            output / "build.log", env=env)
 
     binaries = {name: build / "bin" / name for name in targets}
+    if args.itu_archive:
+        record(["python3", "tools/itu_annex_a.py", str(args.itu_archive),
+                "--engine", f"baseline={binaries[targets[0]]}",
+                "--engine", f"fixed-wrap={binaries[targets[1]]}",
+                "--report", str(output / "itu-annex-a.json")], output / "itu-annex-a.log", env=env)
+        return
     if not args.skip_validation:
         record(["ctest", "--test-dir", str(build), "--output-on-failure"], output / "ctest.log", env=env)
         record(["python3", "tools/verify.py"], output / "verify.log", env=env)
@@ -330,6 +341,7 @@ def main():
     plan.add_argument("--smoke", action="store_true")
     plan.add_argument("--plan", type=lambda value: Path(value).resolve())
     plan.add_argument("--matrix", action="store_true")
+    plan.add_argument("--itu-archive", type=Path)
     parser.add_argument("--family", action="append", default=[])
     parser.add_argument("--variant", action="append", default=[])
     parser.add_argument("--train-seconds", type=int, default=3)

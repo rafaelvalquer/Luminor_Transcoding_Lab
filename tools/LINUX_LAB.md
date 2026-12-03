@@ -12,6 +12,8 @@ python tools/platform_lab.py docker --config Debug --sanitizers
 
 O primeiro comando usa a imagem `luminor-transcoding-lab:debian13`, criada a partir de `docker/Dockerfile` quando necessário. Use `--rebuild-image` para forçar a atualização e `--base-image debian:13-slim@sha256:<digest>` para fixar a imagem base. A execução do contêiner ocorre sem rede. São arquivados o ID da imagem, as versões das ferramentas, a configuração do CMake, a linha de compilação de cada unidade e os hashes dos executáveis.
 
+Para o ensaio de equivalência dos vetores oficiais Annex A no Docker, salve o ZIP da edição 06/2012 em `build/itu-g729-2012.zip` e execute `python tools/platform_lab.py docker --itu-archive build/itu-g729-2012.zip --compiler clang --sanitizers`. A coleta grava `output/itu-annex-a.json`. [EXP-048](../experiments/EXP-048.md)
+
 ## AWS Intel Xeon
 
 ```powershell

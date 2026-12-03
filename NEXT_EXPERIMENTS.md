@@ -7,6 +7,6 @@
 | Escolha de build | Validação byte a byte e caracterização de código gerado | Repetir Native, LTO e PGO com corpus de treino e avaliação distintos e confirmar o intervalo pareado de CPU por quadro no Intel |
 | Busca algébrica | A soma parcial Phi depende de dois pulsos já selecionados e pode ser reutilizada | Comparar o controle escalar e a variante de hoisting em codec completo, AB/BA, com ao menos dez repetições se a triagem indicar ganho |
 | AVX-512 e SoA persistente | A VM expõe AVX-512F/BW/VL. O ganho de integração permanece desconhecido | Medir hotspots no Intel, escolher uma primitiva com prova de precisão e comparar escalar, AVX2, AVX-512VL e 512 bits sob as mesmas condições |
-| Qualidade | A variante experimental `fixed-wrap-o3` passou no UBSan sem recuperação e reproduziu o trace do bcg729 | Adaptar e executar o pacote oficial ITU-T Annex A já obtido, testar áudio real licenciado e prolongar os testes de estado |
+| Qualidade | O `fixed-wrap-o3` reproduziu o bcg729 em 17.536 quadros Annex A, sob UBSan estrito no Docker. O controle da ITU decodificou os payloads do bcg729 e a igualdade com os vetores de referência divergiu nas 17 séries | Localizar a primeira divergência de parâmetros entre implementações, avaliar áudio real licenciado e prolongar os testes de estado |
 
 A promoção requer comparação com B0 e B1 no Intel/Linux. A sincronização remota, a janela para saturação e a disponibilidade de profiling na VM são dependências dessa etapa.

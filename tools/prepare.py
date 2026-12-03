@@ -169,13 +169,30 @@ def add_fused_phi(source):
 #include "fused_phi.h"
 _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subframe");
 #endif
+#ifdef LUM_PHI_COMPACT
+#define LUM_PHI_MATRIX LumCompactPhi *Phi
+#define LUM_PHI_DIAGONAL(i) Phi->diagonal[(i)]
+#define LUM_PHI_VALUE(row, column) lum_compact_phi_read(&Phi, (row), (column))
+#else
+#define LUM_PHI_MATRIX word32_t Phi[L_SUBFRAME][L_SUBFRAME]
+#define LUM_PHI_DIAGONAL(i) Phi[(i)][(i)]
+#define LUM_PHI_VALUE(row, column) Phi[(row)][(column)]
+#endif
 #ifdef LUM_PULSE_PAIRS_DIRECT
 #define LUM_PHI_BLOCK_PARAMETER , word32_t (*track_blocks)[8][8]
 #else
 #define LUM_PHI_BLOCK_PARAMETER
 #endif''')
     signature = 'void computeImpulseResponseCorrelationMatrix(word16_t impulseResponse[], word16_t correlationSignal[], int correlationSignalSign[], word32_t Phi[L_SUBFRAME][L_SUBFRAME])'
-    source = replace(source, signature, signature[:-1] + ' LUM_PHI_BLOCK_PARAMETER)', 2)
+    source = replace(source, signature, signature.replace('word32_t Phi[L_SUBFRAME][L_SUBFRAME]',
+                                                          'LUM_PHI_MATRIX LUM_PHI_BLOCK_PARAMETER'), 2)
+    dense = '\tword32_t Phi[L_SUBFRAME][L_SUBFRAME] = {{0}};'
+    source = replace(source, dense, '#ifdef LUM_PHI_COMPACT\n\tLumCompactPhi Phi;\n#else\n' + dense + '\n#endif')
+    for old, new in (('Phi[iComp][iComp] = SHR', 'LUM_PHI_DIAGONAL(iComp) = SHR'),
+                     ('if (Phi[0][0]>0x6666666)', 'if (LUM_PHI_DIAGONAL(0)>0x6666666)'),
+                     ('countLeadingZeros((Phi[0][0]<<1)', 'countLeadingZeros((LUM_PHI_DIAGONAL(0)<<1)'),
+                     ('Phi[i][i] = SHR(Phi[i][i],PhiScaling)', 'LUM_PHI_DIAGONAL(i) = SHR(LUM_PHI_DIAGONAL(i),PhiScaling)')):
+        source = replace(source, old, new)
     for line in ('\tint correlationSignalSignInv[L_SUBFRAME];',
                  '\t\t\tcorrelationSignalSignInv[i] = -1;',
                  '\t\t\tcorrelationSignalSignInv[i] = 1;'):
@@ -185,7 +202,9 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
     source = replace(source, diagonal_start, '#ifndef LUM_PHI_FUSED\n' + diagonal_start)
     source = replace(source, normalize_start, '#endif\n' + normalize_start)
     sign_start = '\t/* modify the signs according to eq56 */'
-    source = replace(source, sign_start, '''#ifdef LUM_PULSE_PAIRS_DIRECT
+    source = replace(source, sign_start, '''#ifdef LUM_PHI_COMPACT
+\tlum_fused_phi_compact(impulseResponse, correlationSignalSign, PhiScaling, Phi);
+#elif defined(LUM_PULSE_PAIRS_DIRECT)
 \tlum_fused_phi_with_blocks(impulseResponse, correlationSignalSign, PhiScaling, Phi, track_blocks);
 #elif defined(LUM_PHI_SPARSE)
 \tlum_fused_phi_sparse(impulseResponse, correlationSignalSign, PhiScaling, Phi);
@@ -289,9 +308,15 @@ def make_fixed_wrap(base, tree):
     anchor = '\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi);'
     source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS
 \tconst int use_pulse_pairs = __builtin_cpu_supports("avx2");
+#ifdef LUM_PHI_COMPACT
+\tconst word32_t (*track_blocks)[8][8] = Phi.blocks;
+#else
 \tword32_t track_blocks[2][8][8];
 #endif
-#ifdef LUM_PULSE_PAIRS_DIRECT
+#endif
+#ifdef LUM_PHI_COMPACT
+\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, &Phi);
+#elif defined(LUM_PULSE_PAIRS_DIRECT)
 \tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi,
 \t                                        use_pulse_pairs ? track_blocks : 0);
 #else
@@ -320,6 +345,12 @@ def make_fixed_wrap(base, tree):
 \t\t\t} else
 #endif
 ''' + anchor)
+    search, matrix = source.split('\t/* first compute the diagonal Phi(x,x)', 1)
+    search, reads = re.subn(r'Phi\[(i|j|m2|m3|currentM2)\]\[(i|j|m2|m3|currentM2)\]',
+                            r'LUM_PHI_VALUE(\1, \2)', search)
+    if reads != 17:
+        raise RuntimeError(f'Unexpected number of fixed-codebook Phi reads: {reads}')
+    source = search + '\t/* first compute the diagonal Phi(x,x)' + matrix
     path.write_text(source, encoding='utf-8')
     path = tree / 'src' / 'findOpenLoopPitchDelay.c'
     source = path.read_text(encoding='utf-8')

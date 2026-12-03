@@ -148,7 +148,8 @@ def cases(group, machine):
                    for case in pulse_portable]
                 + [(f'pulse-pairs-{left}-{variant}', f'pulse-pairs-{right}-{variant}')
                    for variant in ('lto', 'native-lto')
-                   for left, right in (('avx2', 'fused'), ('fused', 'direct'), ('fused', 'sparse'), ('fused', 'first'))]
+                   for left, right in (('avx2', 'fused'), ('fused', 'direct'), ('fused', 'sparse'),
+                                       ('fused', 'first'), ('fused', 'compact'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},

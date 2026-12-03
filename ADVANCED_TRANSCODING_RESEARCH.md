@@ -8,7 +8,7 @@
 ## 1. Executive findings
 
 1. V0.4 already contains meaningful, measured encoder/full-path improvements. The next work must not repeat AVX2 target correlations, Phi Indexed, Pulse Pairs, or the existing LPC SoA experiment.
-2. The strongest new direction measured so far is **decoder-side SIMD across independent calls**. An isolated AVX2 SoA implementation of the 10th-order synthesis filter matched the scalar reference exactly and measured a median 4.74x speedup for that kernel on the available AMD EPYC 9V74 host. This is not a full-decoder or call-capacity result. See [EXP-067](../experiments/EXP-067-decoder-synthesis-soa-avx2.md).
+2. The strongest new direction measured so far is **decoder-side SIMD across independent calls**. An isolated AVX2 SoA implementation of the 10th-order synthesis filter matched the scalar reference exactly and measured a median 4.74x speedup for that kernel on the available AMD EPYC 9V74 host. This is not a full-decoder or call-capacity result. See [EXP-067](experiments/EXP-067-decoder-synthesis-soa-avx2.md).
 3. The strongest algorithmic search opportunity found in literature is **Fixed-G1-RCM**. A 2014 G.729A study reports 64 candidate searches at N=4 versus 320 for its reference search, with PESQ/MOS-LQO slightly above the baseline in its Chinese speech corpus. N=3 reduces the count to 27 with nearly unchanged reported quality. This is a known published method, not a Luminor invention, and it changes encoder decisions. It requires Portuguese-corpus validation and patent review before commercial use.
 4. A new AVX2 multi-lag Phi-prefix kernel was tested as a triage experiment. It was bit-exact but 22–23% slower than the scalar kernel in a dense-matrix microbenchmark. It is not a candidate for integration in its current form.
 5. The lab has two non-performance blockers: the pinned bcg729 revision is affected by CVE-2026-71980, and the local license note does not document the upstream proprietary-license option. The CVE needs a defensive length-validation patch; the proprietary product path needs a licensing decision.
@@ -18,7 +18,7 @@
 
 ### 2.1 Current baseline
 
-The latest V0.4.0 results are recorded in [V04_RESULTS.md](../V04_RESULTS.md). Reported results include:
+The latest V0.4.0 results are recorded in [V04_RESULTS.md](V04_RESULTS.md). Reported results include:
 
 | Scenario | Recorded result |
 |---|---:|
@@ -45,12 +45,12 @@ The experiment history includes regressions. In particular, the LPC-only SoA bat
 
 Relevant audit documents:
 
-- [V04 fixed-codebook audit](../V04_FIXED_CODEBOOK_AUDIT.md)
-- [Scientific literature review already in the lab](../SCIENTIFIC_LITERATURE_REVIEW.md)
-- [Multicore scalability report](../MULTICORE_SCALABILITY_REPORT.md)
-- [CPU topology research](../CPU_TOPOLOGY_RESEARCH.md)
-- [Audio quality validation](../AUDIO_QUALITY_VALIDATION.md)
-- [Benchmark integrity audit](../BENCHMARK_INTEGRITY_AUDIT.md)
+- [V04 fixed-codebook audit](V04_FIXED_CODEBOOK_AUDIT.md)
+- [Scientific literature review already in the lab](SCIENTIFIC_LITERATURE_REVIEW.md)
+- [Multicore scalability report](MULTICORE_SCALABILITY_REPORT.md)
+- [CPU topology research](CPU_TOPOLOGY_RESEARCH.md)
+- [Audio quality validation](AUDIO_QUALITY_VALIDATION.md)
+- [Benchmark integrity audit](BENCHMARK_INTEGRITY_AUDIT.md)
 
 ### 2.3 Current gaps
 
@@ -203,7 +203,7 @@ References: [upstream issue #23](https://github.com/BelledonneCommunications/bcg
 
 ### 6.2 Licensing
 
-The lab's [LICENSE_COMPLIANCE.md](../LICENSE_COMPLIANCE.md) describes the upstream code as GPLv3. The upstream bcg729 project also advertises a proprietary license for a fee. The local note should be corrected to document both paths.
+The lab's [LICENSE_COMPLIANCE.md](LICENSE_COMPLIANCE.md) describes the upstream code as GPLv3. The upstream bcg729 project also advertises a proprietary license for a fee. The local note should be corrected to document both paths.
 
 If the final SBC is distributed as a closed-source product, obtain and retain the appropriate proprietary license or have counsel assess GPLv3 compliance before distribution.
 

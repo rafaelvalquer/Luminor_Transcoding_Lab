@@ -67,15 +67,17 @@ int main(void)
         for (int track = 0; track < 2; ++track) {
             const LumPulseWinner start = {-1, 1, 39, 39};
             const LumPulseWinner expected = reference(row_corr, col_corr, row_energy, col_energy, phi, track, start);
-            const LumPulseWinner actual = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, col_energy,
-                                                              blocks[track], track, track + 1, start);
-            if (actual.square != expected.square || actual.energy != expected.energy ||
-                actual.row != expected.row || actual.column != expected.column) {
-                fprintf(stderr, "Pair search mismatch in trial %d, track %d\n", trial, track);
-                return 1;
+            for (int use_first = 0; use_first < 2; ++use_first) {
+                const LumPulseWinner actual = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, col_energy,
+                                                                  blocks[track], track, track + 1, start, use_first);
+                if (actual.square != expected.square || actual.energy != expected.energy ||
+                    actual.row != expected.row || actual.column != expected.column) {
+                    fprintf(stderr, "Pair search mismatch in trial %d, track %d, first %d\n", trial, track, use_first);
+                    return 1;
+                }
             }
         }
     }
-    puts("PASS AVX2: 8192 two-track searches (524288 pairs)");
+    puts("PASS AVX2: 8192 two-track searches per variant (524288 pairs)");
     return 0;
 }

@@ -314,7 +314,7 @@ def make_fixed_wrap(base, tree):
 \t\t\t\t}
 \t\t\t\tLumPulseWinner init = { m3TrackCorrelationSquare, m3TrackEnergy, m0, m1 };
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, energyM1Base,
-\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init);
+\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, LUM_PULSE_FIRST);
 \t\t\t\tm3TrackCorrelationSquare = best.square; m3TrackEnergy = best.energy;
 \t\t\t\tm0 = best.row; m1 = best.column;
 \t\t\t} else

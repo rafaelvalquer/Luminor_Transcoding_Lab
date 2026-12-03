@@ -1,0 +1,75 @@
+# Execução headless em Debian 13
+
+O runner usa o mesmo `tools/prepare.py`, CMake/Ninja e validação do laboratório Windows. O driver local cria um diretório novo para cada execução e registra o commit Git, o estado do checkout e o SHA-256 da cópia de fontes e da dependência bcg729. A cópia inclui as alterações locais nos arquivos de build e código do laboratório, o ZIP fixado do bcg729 e o WAV explicitamente selecionado. Builds locais existentes ficam fora da cópia.
+
+## Docker Desktop
+
+```powershell
+python tools/platform_lab.py docker --smoke
+python tools/platform_lab.py docker --compiler clang --config Debug --smoke
+python tools/platform_lab.py docker --config Debug --sanitizers
+```
+
+O primeiro comando usa a imagem `luminor-transcoding-lab:debian13`, criada a partir de `docker/Dockerfile` quando necessário. Use `--rebuild-image` para forçar a atualização e `--base-image debian:13-slim@sha256:<digest>` para fixar a imagem base. A execução do contêiner ocorre sem rede. São arquivados o ID da imagem, as versões das ferramentas, a configuração do CMake, a linha de compilação de cada unidade e os hashes dos executáveis.
+
+## AWS Intel Xeon
+
+```powershell
+python tools/platform_lab.py aws --discover
+python tools/platform_lab.py aws --provision --smoke
+```
+
+A descoberta consulta o host pelo alias SSH `luminor-sbc-lab` e salva o inventário localmente. Essa fase só lê as informações do host. A segunda operação transfere o snapshot de fontes para um diretório novo sob `~/luminor-transcoding-lab/runs`, compila, valida e coleta resultados. A conexão exige a chave de host já conhecida pelo OpenSSH. Se a sincronização exigir aprovação na sessão Codex, solicite aprovação para esse envio com o escopo do snapshot.
+
+`--provision` baixa pacotes Debian para o diretório da execução e extrai G++, CMake e Ninja em uma toolchain privada. A versão de G++ acompanha o GCC instalado no host. Os pacotes e respectivos hashes ficam registrados. A compilação usa um job por padrão. A validação e o teste de uma chamada ocorrem em um escopo transitório com quota de 25% de uma CPU e prioridade reduzida. Os serviços de gestão do SBC e PostgreSQL estavam ativos na descoberta inicial. O teste verifica o funcionamento sob essa quota. A homologação de throughput e SMT exige uma janela de carga adequada.
+
+A descoberta de 2 de dezembro de 2026 confirmou Debian 13.8, kernel `6.12.116+deb13-cloud-amd64`, KVM, Xeon Platinum 8259CL, duas CPUs lógicas no mesmo núcleo apresentado pela VM, 939 MiB de RAM e ausência de swap. O Linux expôs AVX2 e as extensões AVX-512 F, DQ, CD, BW e VL. O GCC 14.2 selecionou `skylake-avx512` com `-march=native` e indicou VNNI desativado. A execução das instruções e o desempenho ainda aguardam validação nativa. G++, Clang, CMake, Ninja e perf estavam ausentes do PATH. A revisão automática do Codex bloqueou o envio do snapshot e do script de provisionamento, então a execução da toolchain privada na AWS segue pendente.
+
+Os modos `--plan` e `--matrix` da AWS usam o mesmo limite transitório e um job de compilação. Os dados ficam disponíveis para triagem e validação em seus arquivos brutos, fora da classificação de desempenho do frontend.
+
+## Seleção de configurações e testes
+
+O conjunto padrão compila os binários necessários para CTest e `tools/verify.py`. Acrescente outros alvos à lista em `--targets` para executar a matriz opt-in. Use `--skip-validation` quando a triagem exigir um subconjunto dos alvos. As opções do CMake podem ser passadas com `--cmake-arg=-DCHAVE=VALOR`. Cada execução trabalha em um diretório novo. O treinamento e consumo de um perfil PGO devem ocorrer no mesmo diretório de build antes de um benchmark final, seguindo a matriz do laboratório.
+
+O modo `--matrix` executa a matriz do compilador com a comparação byte a byte, incluindo as duas fases de PGO no mesmo build. Os perfis e logs são coletados em `output/matrix/`. Use `--training-dataset` para fornecer um WAV licenciado de treino distinto do corpus de avaliação.
+
+```powershell
+python tools/platform_lab.py docker --matrix --family baseline --family combined-static --variant pgo --variant pgo-lto
+```
+
+Para comparar configurações no Docker, crie um JSON com uma entrada por ensaio. A ordem da lista é a ordem de execução.
+
+```json
+[
+  {
+    "label": "baseline-1",
+    "target": "lab-baseline",
+    "repeat": 1,
+    "args": ["--mode", "throughput", "--calls", "16", "--seconds", "2", "--warmup", "1"]
+  },
+  {
+    "label": "combined-static-1",
+    "target": "lab-combined-static-o3",
+    "repeat": 1,
+    "args": ["--backend", "avx2-combined", "--mode", "throughput", "--calls", "16", "--seconds", "2", "--warmup", "1"]
+  }
+]
+```
+
+```powershell
+python tools/platform_lab.py docker --plan caminho-do-plano.json --targets lab-baseline lab-candidate lab-profile lab-candidate-profile simd-test cpu-topology-test lab-combined-static-o3
+```
+
+Para incluir voz licenciada, use `--dataset caminho-da-voz.wav` no driver local e `["--audio", "wav", "--wav", "datasets/input.wav"]` nos argumentos do ensaio. O arquivo precisa ser PCM16 mono a 8 kHz. O SHA-256 do WAV é registrado.
+
+`--perf` repete cada ensaio com `perf stat` e registra as métricas e diagnósticos separadamente. O acesso a contadores depende do kernel e da virtualização. O runner registra a falha do profiler sem comprometer a coleta primária.
+
+## Resultados
+
+Os resultados são gravados em `results/docker-linux-amd-5950x/run-*/` ou `results/aws-intel-8259cl/run-*/`. Os subdiretórios de saída contêm manifestos, configuração, logs e resultados brutos. Quando houver um plano Docker, os resultados do runner também são gravados no formato de histórico do frontend, acompanhados de um CSV com os campos escalares. Ensaios de fumaça ficam disponíveis como diagnóstico bruto.
+
+Em 2 de dezembro de 2026, o Docker com GCC 14.2 compilou os seis alvos de validação, passou nos cinco testes CTest, nos nove testes Python e na validação dos 12 backends do verificador. O ensaio de uma chamada bidirecional, um worker e um segundo processou 100 pacotes e 200 quadros, com zero perdas e zero atrasos. Esse resultado documenta o funcionamento do fluxo local. Os arquivos estão em `results/docker-linux-amd-5950x/run-20261203T024439Z-72ea42c3/output/`.
+
+No mesmo ambiente, Clang 19 validou byte a byte o baseline O3 e o Combined Static O3 em 21.504 quadros por configuração, incluindo saídas de zero bytes, quadros SID e quadros de voz. O manifesto está em `results/docker-linux-amd-5950x/run-20261203T024601Z-573befff/output/matrix/manifest.json`. Um ensaio instrumentado separado confirmou a leitura pelo histórico do laboratório, com tempos exclusivos, tempos inclusivos e contagens por função no registro `results/docker-linux-amd-5950x/run-20261203T024637Z-1b0c31c6/output/frontend-profile-smoke.record.json`.
+
+Em um checkout Linux isolado, execute `python3 tools/linux_lab.py /caminho/novo/do/resultado --smoke`. O diretório `build/` do checkout pode ser alterado por essa execução. Caso um build já tenha usado outro compilador ou opções incompatíveis, use um checkout isolado por configuração.

@@ -1,6 +1,31 @@
-# Luminor Transcoding Lab — v0.2.0 Research
+# Luminor Transcoding Lab
 
 Laboratório local de pesquisa G.711 ↔ G.729 para Windows x64, com frontend no navegador, backend Python (biblioteca padrão) e motor C/C++ nativo. Sem Docker, WSL, Visual Studio Build Tools, Node.js ou serviços externos em execução. Usa GCC/WinLibs, CMake e Ninja. O ZIP contém fontes e scripts, não executáveis Windows pré-compilados.
+
+## Pesquisa v0.3
+
+A branch de pesquisa inclui revisão das métricas, controles de codec e scheduler, afinidade por topologia física, matriz de builds e execução headless. O frontend continua executando localmente e pode usar outro diretório de build com `LUMINOR_BUILD_DIR`.
+
+- [Auditoria das medições](BENCHMARK_INTEGRITY_AUDIT.md)
+- [Estado da pesquisa e resultados](RESEARCH_MASTER_PLAN.md)
+- [Topologia e políticas de afinidade](CPU_TOPOLOGY_RESEARCH.md)
+- [Revisão científica do G.729](SCIENTIFIC_LITERATURE_REVIEW.md)
+- [Execução Linux, Docker e AWS](tools/LINUX_LAB.md)
+
+Para manter a build histórica durante a pesquisa no Windows:
+
+```powershell
+python tools/prepare.py
+cmake -S . -B build/v03 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/v03 --parallel 4
+ctest --test-dir build/v03 --output-on-failure
+python tools/verify.py --build-dir build/v03
+$env:LUMINOR_BUILD_DIR = 'build/v03'
+$env:LUMINOR_ENVIRONMENT = 'windows-amd-5950x'
+python server.py
+```
+
+Use `LUMINOR_ENVIRONMENT` somente com o rótulo que corresponder à máquina utilizada. O comparador mantém o ambiente e a versão das métricas vinculados às execuções.
 
 ## Atualizar da v0.1 (recomendado)
 
@@ -29,7 +54,7 @@ Leia a mensagem acima de `Falha na preparacao`. Preserve `vendor/`, `results/` e
 
 ## Executar a bateria automaticamente
 
-O painel abre na seção **Bateria de experimentos**. Há 24 presets e 4 baterias:
+O painel abre na seção **Bateria de experimentos**. A v0.3 acrescenta baterias de integridade e topologia às quatro baterias originais:
 
 | Bateria | Conteúdo |
 |---|---|

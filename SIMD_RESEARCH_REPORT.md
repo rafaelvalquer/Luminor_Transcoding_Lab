@@ -1,0 +1,9 @@
+# Pesquisa SIMD
+
+Os testes de primitivas verificam autocorrelação LPC escalar versus AVX2 single e multicanal, com lotes de 1 a 16 e amostras extremas. Também verificam produtos escalares AVX2 de pitch e Q12. A variante Combined usa SIMD no pitch e em partes das correlações dos codebooks, e as variantes multicanal acumulam a etapa LPC em paralelo entre chamadas. O histórico MC4/8/16 mostrou que a transposição e a organização de lote são candidatas a explicar o retorno limitado do MC16.
+
+No profiling instrumentado de uma chamada no Docker, a espera dominou a parede. Entre as etapas de codec, os maiores tempos inclusivos foram codebook fixo, com 0,877 ms em 200 invocações, e pitch de malha aberta, com 0,561 ms em 100 invocações. A chamada ao produto escalar de pitch ocorreu 9.692 vezes. Essa execução verifica a coleta de métricas. As estimativas de custo relativo precisam de amostragem e execuções sem instrumentação. [Registro de profiling](results/docker-linux-amd-5950x/run-20261203T024637Z-1b0c31c6/output/frontend-profile-smoke.record.json)
+
+No Intel, a hipótese de largura vetorial deve confrontar custo de redução e preparação nas janelas pequenas. Uma forma segura de explorar o pitch é calcular correlações de atrasos independentes e aplicar o desempate na ordem original. Uma prova de equivalência precisa controlar a largura dos acumuladores e o canto de multiplicação de dois pares PCM16 mínimos. Em largura multicanal, máscaras podem atender lanes vazias sem antecipar o próximo quadro de uma chamada. O custo por canal inclui preparar o lote, calcular e redistribuir o resultado.
+
+A VM apresenta AVX-512F/BW/VL, e o Ryzen local executa AVX2. A exploração de AVX-512 depende da validação e do profiling na plataforma Intel. [Modelo matemático](G729_MATHEMATICAL_ANALYSIS.md) · [Próximos experimentos](NEXT_EXPERIMENTS.md)

@@ -1,0 +1,204 @@
+"""Run ordered v0.3 controls and save raw records, paired summaries, and manifests."""
+import argparse
+import csv
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import statistics as stats
+import subprocess
+import uuid
+
+
+def digest(path):
+    hasher = hashlib.sha256()
+    with path.open('rb') as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def summarize(values):
+    ordered = sorted(values)
+
+    def quantile(fraction):
+        index = (len(ordered) - 1) * fraction
+        left = int(index)
+        return ordered[left] + (index - left) * (ordered[min(left + 1, len(ordered) - 1)] - ordered[left])
+
+    mean = stats.mean(ordered)
+    median = stats.median(ordered)
+    deviation = stats.stdev(ordered) if len(ordered) > 1 else None
+    return {'n': len(ordered), 'mean': mean, 'median': median, 'sample_sd': deviation,
+            'mad': stats.median(abs(x - median) for x in ordered),
+            'cv': deviation / abs(mean) if deviation is not None and mean else None,
+            'p50': quantile(.5), 'p95': quantile(.95), 'p99': quantile(.99), 'p999': quantile(.999)}
+
+
+def paired(left, right, seed):
+    savings = [(a - b) / a for a, b in zip(left, right, strict=True) if a > 0]
+    if not savings:
+        return None
+    out = summarize(savings)
+    if len(savings) >= 10:
+        rng = random.Random(seed)
+        boot = sorted(stats.median(rng.choices(savings, k=len(savings))) for _ in range(5000))
+        out['exploratory_bootstrap_95'] = [boot[125], boot[4874]]
+    return out
+
+
+def cases(group, machine):
+    if group == 'integrity':
+        configs = {stage: {'pipeline': stage, 'telemetry': False, 'checksum': False}
+                   for stage in ('codec', 'g711', 'channel', 'full')}
+        configs.update({
+            'full-telemetry': {'telemetry': True, 'checksum': False},
+            'full-checksum': {'telemetry': False, 'checksum': True},
+            'scheduler-native': {'pipeline': 'scheduler', 'mode': 'realtime', 'timer': 'native'},
+            'scheduler-sleep': {'pipeline': 'scheduler', 'mode': 'realtime', 'timer': 'sleep'},
+            'scheduler-hybrid': {'pipeline': 'scheduler', 'mode': 'realtime', 'timer': 'hybrid'},
+            'scheduler-controlled': {'pipeline': 'scheduler', 'mode': 'realtime', 'scheduler_work': 200},
+            'realtime-full': {'mode': 'realtime'},
+        })
+        return configs, [('full', 'full-telemetry'), ('full', 'full-checksum')]
+    if group == 'compiler':
+        pairs = {
+            'baseline': ('lab-baseline', 'baseline'),
+            'baseline-native': ('lab-native', 'baseline'),
+            'baseline-lto': ('lab-lto', 'baseline'),
+            'scalar': ('lab-candidate', 'scalar'),
+            'scalar-o3-control': ('lab-candidate-o3', 'scalar'),
+            'scalar-static': ('lab-scalar-static-o3', 'scalar'),
+            'phi-hoist': ('lab-phi-hoist-o3', 'scalar'),
+            'combined': ('lab-candidate', 'avx2-combined'),
+            'combined-static': ('lab-combined-static-o3', 'avx2-combined'),
+            'combined-native-lto': ('lab-candidate-native-lto', 'avx2-combined'),
+        }
+        return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
+                 for name, (exe, backend) in pairs.items()},
+                [('baseline', x) for x in pairs if x != 'baseline']
+                + [('scalar-o3-control', 'scalar-static'), ('scalar-o3-control', 'phi-hoist'),
+                   ('combined', 'combined-static'),
+                   ('baseline-lto', 'combined-native-lto')])
+    configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
+               'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
+               'smt-fixed-total': {'calls': 200, 'workers': 2, 'affinity': 'smt'},
+               'smt-fixed-per-worker': {'calls': 400, 'workers': 2, 'affinity': 'smt'},
+               'unpinned-fixed-per-worker': {'calls': 400, 'workers': 2, 'affinity': 'none'}}
+    if not machine.get('smt_visible'):
+        configs = {k: v for k, v in configs.items() if not k.startswith('smt-')}
+    return configs, [('one', label) for label in configs if label != 'one']
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('group', choices=('topology', 'integrity', 'compiler'))
+    parser.add_argument('--build-dir', type=Path, required=True)
+    parser.add_argument('--environment', required=True,
+                        choices=('windows-amd-5950x', 'docker-linux-amd-5950x', 'aws-intel-8259cl'))
+    parser.add_argument('--repeat', type=int, default=3)
+    parser.add_argument('--seconds', type=int, default=3)
+    parser.add_argument('--warmup', type=int, default=1)
+    parser.add_argument('--seed', type=int, default=174)
+    parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
+    parser.add_argument('--output', type=Path, default=Path('results'))
+    args = parser.parse_args()
+    if args.repeat < 1 or not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 120:
+        parser.error('Invalid repeat or duration')
+    bin_dir = (args.build_dir / 'bin').resolve()
+    suffix = '.exe' if os.name == 'nt' else ''
+
+    def binary(name):
+        return bin_dir / (name + suffix)
+
+    machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
+    configs, contrasts = cases(args.group, machine)
+    if args.case:
+        unknown = set(args.case) - configs.keys()
+        if unknown:
+            parser.error(f'Unknown or unsupported cases: {", ".join(sorted(unknown))}')
+        configs = {name: configs[name] for name in args.case}
+    available = {name: conf for name, conf in configs.items()
+                 if binary(conf.get('binary', 'lab-baseline')).is_file()}
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    run_id = stamp + '-' + uuid.uuid4().hex[:8]
+    directory = args.output / args.environment / (args.group + '-' + run_id)
+    directory.mkdir(parents=True)
+    git = lambda *cmd: subprocess.check_output(['git', *cmd]).decode('utf-8').strip()
+    manifest = {'group': args.group, 'seed': args.seed, 'environment': args.environment, 'machine': machine,
+                'commit': git('rev-parse', 'HEAD'), 'workspace_changes': git('status', '--porcelain'),
+                'patch_sha256': hashlib.sha256(subprocess.check_output(
+                    ['git', 'diff', 'HEAD'], stderr=subprocess.DEVNULL)).hexdigest(),
+                'skipped': sorted(configs.keys() - available.keys()),
+                'binaries': {exe: digest(binary(exe)) for exe in
+                             sorted({v.get('binary', 'lab-baseline') for v in available.values()})}}
+    cache = args.build_dir / 'CMakeCache.txt'
+    if cache.is_file():
+        manifest['cmake'] = {line.split('=', 1)[0]: line.split('=', 1)[1]
+                             for line in cache.read_text(encoding='utf-8').splitlines()
+                             if line.startswith(('CMAKE_BUILD_TYPE:', 'CMAKE_C_FLAGS', 'CMAKE_CXX_FLAGS',
+                                                 'CMAKE_C_COMPILER:', 'CMAKE_CXX_COMPILER:', 'LAB_')) and '=' in line}
+    (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    rng = random.Random(args.seed)
+    order = list(available)
+    rng.shuffle(order)
+    records = {}
+    counters = ('fps', 'cpu_us_per_frame', 'cpu_percent_workers', 'p99_ms', 'p999_ms', 'late', 'missing')
+    out_csv = directory / 'metrics.csv'
+    with out_csv.open('w', newline='', encoding='utf-8') as target:
+        writer = csv.writer(target)
+        writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
+        for rep in range(1, args.repeat + 1):
+            for name in order if rep % 2 else reversed(order):
+                config = {'backend': 'baseline', 'calls': 200, 'workers': 1, 'seconds': args.seconds,
+                          'warmup': args.warmup, 'direction': 'both', 'mode': 'throughput', 'law': 'pcma',
+                          'traffic': 'staggered', 'audio': 'synthetic', 'ptime': 20, 'batch': 8,
+                          'seed': args.seed, 'affinity': 'physical'}
+                config.update(available[name])
+                exe = config.pop('binary', 'lab-baseline')
+                command = [str(binary(exe))]
+                for key, value in config.items():
+                    command += ['--' + key.replace('_', '-'), str(int(value) if type(value) is bool else value)]
+                trial_id = f'{rep:02}-{name}'
+                process = subprocess.run(command, capture_output=True, text=True,
+                                         timeout=args.seconds + args.warmup + 40)
+                (directory / (trial_id + '.log')).write_text(process.stdout + process.stderr, encoding='utf-8')
+                process.check_returncode()
+                events = [json.loads(line) for line in process.stdout.splitlines()]
+                metrics = next(event for event in events if event.pop('type', None) == 'result')
+                timestamp = datetime.now(timezone.utc).isoformat()
+                engine = name if args.group == 'compiler' else config['backend']
+                record = {'id': run_id + '-' + trial_id,
+                          'run_id': run_id if args.group == 'compiler' else run_id + '-' + name,
+                          'timestamp': timestamp, 'version': '0.3.0', 'environment': args.environment,
+                          'suite_id': run_id, 'engine': engine, 'preset_name': name,
+                          'calls': config['calls'], 'repeat': rep, 'config': config, 'machine': machine,
+                          'metrics': metrics, 'commit': manifest['commit'], 'build_sha256': manifest['binaries'][exe]}
+                (directory / (trial_id + '.json')).write_text(json.dumps(record, indent=2), encoding='utf-8')
+                records.setdefault(name, []).append(metrics)
+                writer.writerow((name, rep, config['calls'], config['workers'], *(metrics[k] for k in counters)))
+                target.flush()
+                print(trial_id, metrics['fps'], metrics['cpu_us_per_frame'], flush=True)
+    summaries = {name: {metric: summarize([r[metric] for r in runs if r[metric] is not None])
+                        for metric in counters if any(r[metric] is not None for r in runs)}
+                 for name, runs in records.items()}
+    comparisons = {}
+    for left, right in contrasts:
+        if left not in records or right not in records:
+            continue
+        comparison = paired([r['cpu_us_per_frame'] for r in records[left]],
+                            [r['cpu_us_per_frame'] for r in records[right]], args.seed)
+        comparisons[f'{left} / {right}'] = {'cpu_savings_fraction': comparison}
+        if args.group == 'topology':
+            gains = [b['fps']/a['fps'] for a,b in zip(records[left], records[right], strict=True)]
+            comparisons[f'{left} / {right}'].update(
+                throughput_ratio=summarize(gains), two_worker_efficiency=summarize([g/2 for g in gains]))
+    (directory / 'summary.json').write_text(
+        json.dumps({'cases': summaries, 'paired_comparisons': comparisons}, indent=2), encoding='utf-8')
+    print(directory.resolve())
+
+
+if __name__ == '__main__':
+    main()

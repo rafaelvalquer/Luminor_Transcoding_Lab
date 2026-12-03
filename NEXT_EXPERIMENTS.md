@@ -1,0 +1,12 @@
+# Próximos experimentos
+
+| Questão | Evidência atual | Experimento de confirmação |
+|---|---|---|
+| Efeito de SMT | No Ryzen, 65,1% de eficiência pareada com dois irmãos SMT em triagem | Repetir com processos independentes, núcleos em L3 distintos e contadores de hardware. No Xeon, comparar cada vCPU isolada com as duas juntas em janela autorizada |
+| Custo do scheduler | Wake P99 mediano de 18 ms com sleep padrão no scheduler isolado | Comparar timer nativo e híbrido, variar ptime e ordem de chegadas, medir CPU e repetir a busca com confirmação prolongada |
+| Escolha de build | Validação byte a byte e caracterização de código gerado | Repetir Native, LTO e PGO com corpus de treino e avaliação distintos e confirmar o intervalo pareado de CPU por quadro no Intel |
+| Busca algébrica | A soma parcial Phi depende de dois pulsos já selecionados e pode ser reutilizada | Comparar o controle escalar e a variante de hoisting em codec completo, AB/BA, com ao menos dez repetições se a triagem indicar ganho |
+| AVX-512 e SoA persistente | A VM expõe AVX-512F/BW/VL. O ganho de integração permanece desconhecido | Medir hotspots no Intel, escolher uma primitiva com prova de precisão e comparar escalar, AVX2, AVX-512VL e 512 bits sob as mesmas condições |
+| Qualidade | Equivalência ao bcg729 nos vetores do laboratório | Executar vetores oficiais ITU-T, áudio real licenciado e testes prolongados de estados. Avaliar qualidade perceptual em uma trilha separada |
+
+A promoção requer comparação com B0 e B1 no Intel/Linux. A sincronização remota, a janela para saturação e a disponibilidade de profiling na VM são dependências dessa etapa.

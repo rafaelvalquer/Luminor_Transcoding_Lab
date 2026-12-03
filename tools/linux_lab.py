@@ -1,0 +1,348 @@
+"""Execute and capture a Linux experiment in an isolated source tree."""
+
+import argparse
+import csv
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from uuid import uuid4
+
+
+VALIDATION_TARGETS = (
+    "lab-baseline", "lab-candidate", "lab-profile", "lab-candidate-profile",
+    "simd-test", "cpu-topology-test",
+)
+
+
+def discover(output):
+    commands = {
+        "host": ["hostname"],
+        "kernel": ["uname", "-srm"],
+        "cpu": ["lscpu"],
+        "topology": ["lscpu", "-e"],
+        "affinity": ["taskset", "-pc", str(os.getpid())],
+        "memory": ["free", "-h"],
+        "disk": ["df", "-h", "."],
+        "load": ["uptime"],
+        "services": ["systemctl", "--no-pager", "--type=service", "--state=running", "--plain", "--no-legend"],
+        "steal": ["head", "-n", "1", "/proc/stat"],
+        "gcc": ["gcc", "--version"],
+        "g++": ["g++", "--version"],
+        "clang": ["clang", "--version"],
+        "cmake": ["cmake", "--version"],
+        "ninja": ["ninja", "--version"],
+        "python": ["python3", "--version"],
+        "perf": ["perf", "--version"],
+    }
+    report = {}
+    for name, args in commands.items():
+        try:
+            process = subprocess.run(args, capture_output=True, text=True, check=False)
+            report[name] = {"exit_code": process.returncode, "output": process.stdout,
+                            "error": process.stderr}
+        except FileNotFoundError:
+            report[name] = {"error": f"{args[0]} not found"}
+    for name in ("etc/os-release", "proc/self/cgroup", "proc/pressure/cpu"):
+        path = Path("/") / name
+        if path.is_file():
+            report[name] = path.read_text(encoding="utf-8")
+    cgroup_root = Path("/sys/fs/cgroup")
+    cgroup_config = {}
+    cgroup = report.get("proc/self/cgroup", "")
+    unified = next((line[3:] for line in cgroup.splitlines() if line.startswith("0::")), "/")
+    current = cgroup_root / unified.lstrip("/")
+    for directory in (current, *current.parents):
+        if not directory.is_relative_to(cgroup_root):
+            break
+        for entry in ("cpu.max", "cpu.stat", "cpuset.cpus.effective", "memory.max", "memory.events"):
+            path = directory / entry
+            if path.is_file():
+                cgroup_config[str(path.relative_to(cgroup_root))] = path.read_text(encoding="utf-8").strip()
+    report["cgroup_v2"] = cgroup_config
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def record(command, output, *, error=None, env=None, check=True, payload=None):
+    print("+", *command, flush=True)
+    with output.open("w", encoding="utf-8") as stream:
+        if error is None:
+            result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, env=env, input=payload)
+        else:
+            with error.open("w", encoding="utf-8") as diagnostics:
+                result = subprocess.run(command, stdout=stream, stderr=diagnostics, env=env)
+    if check and result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, command)
+    return result.returncode
+
+
+def result_from_stream(path):
+    results = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        event = json.loads(line)
+        if isinstance(event, dict) and event.get("type") == "result":
+            results.append({key: value for key, value in event.items() if key != "type"})
+    if len(results) != 1:
+        raise ValueError(f"expected one benchmark result in {path}")
+    return results[0]
+
+
+def store_result(args, item, payload, output, validate, machine, version, metadata, binary_hash):
+    raw = {}
+    for key, value in zip(item["args"][::2], item["args"][1::2]):
+        key = key.removeprefix("--")
+        if key in ("calls", "workers", "seconds", "warmup", "ptime", "batch", "seed", "numa", "scheduler-work"):
+            value = int(value)
+        if key in ("checksum", "telemetry"):
+            value = value == "1"
+        if key == "affinity":
+            key = "affinity_policy"
+            value = {"0": "none", "1": "logical"}.get(value, value)
+        raw[key.replace("-", "_")] = value
+    if raw.get("wav"):
+        raw["wav"] = Path(raw["wav"]).name
+    raw["engines"] = ["baseline"]
+    raw["profile"] = item["target"] in ("lab-profile", "lab-candidate-profile")
+    config = validate(raw)
+    config.pop("engines")
+    backend = raw.get("backend", "baseline")
+    name = item["target"].removeprefix("lab-")
+    engine = backend if name in ("baseline", "candidate", "profile", "candidate-profile") else name
+    if name in ("o2", "native", "novec", "lto", "pgo"):
+        engine = f"baseline-{name}"
+    if name.startswith("candidate-") and name != "candidate-profile":
+        engine = f"{backend}@{name}"
+    result = {
+        "id": uuid4().hex,
+        "run_id": args.run_id or output.name,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "version": version,
+        "environment": args.environment,
+        "commit": metadata.get("git_head"),
+        "snapshot_sha256": metadata.get("snapshot_sha256"),
+        "dataset_sha256": metadata.get("dataset_sha256") if config["audio"] == "wav" else None,
+        "binary_sha256": binary_hash,
+        "preset_name": item["label"],
+        "engine": engine,
+        "calls": config["calls"],
+        "repeat": item.get("repeat", 1),
+        "config": config,
+        "machine": machine,
+        "metrics": payload,
+    }
+    result["sustainable"] = (
+        not config["profile"] and config["mode"] == "realtime" and config["pipeline"] == "full"
+        and payload["missing"] == 0 and payload["late"] == 0 and payload["cpu_percent_workers"] <= 85
+        and all(worker["cpu_percent"] <= 85 and (not config["affinity"] or worker.get("pinned"))
+                for worker in payload["workers"])
+    )
+    (output / f"{item['label']}.record.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8")
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def validate_plan(path, allowed_targets):
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(plan, list):
+        raise ValueError("benchmark plan must be an array")
+    labels = set()
+    for item in plan:
+        label = item["label"]
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", label) or label in labels:
+            raise ValueError(f"invalid or duplicated benchmark label: {label!r}")
+        labels.add(label)
+        if item["target"] not in allowed_targets:
+            raise ValueError(f"target must be included in the build: {item['target']!r}")
+        case_args = item["args"]
+        if (not isinstance(case_args, list) or len(case_args) % 2
+                or not all(isinstance(arg, str) for arg in case_args)
+                or not all(key.startswith("--") for key in case_args[::2])):
+            raise ValueError(f"{label}: benchmark args must be option/value pairs")
+    return plan
+
+
+def run_matrix(args, source, output, cc, cxx, env):
+    work = source / "build" / "compiler-matrix"
+    flags = ["--work-dir", str(work), "--jobs", str(args.jobs), "--cc", cc, "--cxx", cxx,
+             "--train-seconds", str(args.train_seconds)]
+    for family in args.family:
+        flags.extend(["--family", family])
+    for variant in args.variant:
+        flags.extend(["--variant", variant])
+    if args.source_metadata:
+        flags.extend(["--source-metadata", str(args.source_metadata)])
+    if args.training_wav:
+        flags.extend(["--training-wav", str(args.training_wav)])
+    try:
+        record(["python3", "tools/compiler_matrix.py", *flags], output / "compiler-matrix.log", env=env)
+    finally:
+        if work.is_dir():
+            artifacts = output / "matrix"
+            artifacts.mkdir()
+            for path in work.iterdir():
+                if path.suffix in (".json", ".log", ".trace", ".wav") and path.is_file():
+                    shutil.copyfile(path, artifacts / path.name)
+            profiles = work / "profiles"
+            if profiles.is_dir():
+                shutil.copytree(profiles, artifacts / "profiles")
+
+
+def run(args, output):
+    source = Path(__file__).resolve().parents[1]
+    os.chdir(source)
+    build = source / "build"
+    env = os.environ.copy()
+    if args.toolchain:
+        toolchain = source.parent / "toolchain"
+        setup = (source / "tools" / "aws_toolchain.sh").read_text(encoding="utf-8")
+        record(["bash", "-s", "--", str(toolchain)], output / "toolchain.log", payload=setup.encode("utf-8"))
+        shutil.copyfile(toolchain / "packages" / "checksums.sha256", output / "toolchain-packages.sha256")
+        env["PATH"] = f"{toolchain / 'bin'}{os.pathsep}{env['PATH']}"
+        os.environ["PATH"] = env["PATH"]
+        discover(output / "environment-toolchain.json")
+
+    targets = args.targets or list(VALIDATION_TARGETS)
+    if not args.skip_validation and not set(VALIDATION_TARGETS) <= set(targets):
+        raise ValueError("validation requires the default build targets in --targets")
+    plan = validate_plan(args.plan, set(targets)) if args.plan else []
+    if args.smoke:
+        if "lab-baseline" not in targets:
+            raise ValueError("smoke requires lab-baseline")
+        plan = [{"label": "smoke", "target": "lab-baseline", "args": ["--mode", "realtime",
+                 "--calls", "1", "--workers", "1", "--seconds", "1", "--warmup", "0"]}]
+    cc, cxx = ("gcc", "g++") if args.compiler == "gcc" else ("clang", "clang++")
+    record(["python3", "tools/prepare.py"], output / "prepare.log", env=env)
+    if args.matrix:
+        run_matrix(args, source, output, cc, cxx, env)
+        return
+    config = ["cmake", "-S", ".", "-B", str(build), "-G", "Ninja",
+              f"-DCMAKE_BUILD_TYPE={args.config}", f"-DCMAKE_C_COMPILER={cc}",
+              f"-DCMAKE_CXX_COMPILER={cxx}", "-DLAB_BUILD_RESEARCH_MATRIX=ON",
+              "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    if args.sanitizers:
+        flags = "-fsanitize=address,undefined -fno-omit-frame-pointer"
+        config.extend([f"-DCMAKE_C_FLAGS={flags}", f"-DCMAKE_CXX_FLAGS={flags}"])
+    config.extend(args.cmake_arg)
+    record(config, output / "configure.log", env=env)
+    for filename in ("CMakeCache.txt", "compile_commands.json"):
+        shutil.copyfile(build / filename, output / filename)
+    record(["cmake", "--build", str(build), "--parallel", str(args.jobs), "--target", *targets],
+           output / "build.log", env=env)
+
+    binaries = {name: build / "bin" / name for name in targets}
+    if not args.skip_validation:
+        record(["ctest", "--test-dir", str(build), "--output-on-failure"], output / "ctest.log", env=env)
+        record(["python3", "tools/verify.py"], output / "verify.log", env=env)
+        validation = build / "validation.json"
+        shutil.copyfile(validation, output / "validation.json")
+        if json.loads(validation.read_text(encoding="utf-8"))["status"] != "passed":
+            raise ValueError("full differential validation did not pass")
+        record(["python3", "-m", "unittest", "discover", "-s", "tests", "-v"],
+               output / "python-tests.log", env=env)
+
+    manifest = {
+        "compiler": args.compiler,
+        "config": args.config,
+        "configure": config,
+        "jobs": args.jobs,
+        "validation_requested": not args.skip_validation,
+        "smoke": args.smoke,
+        "screening": args.screening,
+        "plan": plan,
+        "binary_sha256": {name: file_hash(path) for name, path in binaries.items()},
+    }
+    (output / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    publish_history = plan and not (args.smoke or args.screening)
+    if publish_history:
+        sys.path.insert(0, str(source))
+        from presets import VERSION
+        from server import info, validate
+        machine = info()
+        machine["environment_report"] = "environment-before.json"
+        metadata = json.loads(args.source_metadata.read_text(encoding="utf-8")) if args.source_metadata else {}
+
+    rows = []
+    for item in plan:
+        label = item["label"]
+        command = [str(binaries[item["target"]]), *item["args"]]
+        raw = output / f"{label}.stdout.txt"
+        record(command, raw, error=output / f"{label}.log", env=env)
+        if item["target"].startswith("lab-"):
+            payload = result_from_stream(raw)
+        else:
+            payload = json.loads(raw.read_text(encoding="utf-8"))
+        (output / f"{label}.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        if isinstance(payload, dict):
+            summary = {key: value for key, value in payload.items() if not isinstance(value, (list, dict))}
+            rows.append({"experiment": label, "target": item["target"], **summary})
+            if publish_history:
+                store_result(args, item, payload, output, validate, machine, VERSION, metadata,
+                             manifest["binary_sha256"][item["target"]])
+        if args.perf:
+            log = output / f"{label}.perf.log"
+            if shutil.which("perf"):
+                record(["perf", "stat", "-x", ",", "-o", str(output / f"{label}.perf.csv"), "--", *command],
+                       log, env=env, check=False)
+            else:
+                log.write_text("perf not available\n", encoding="utf-8")
+    if rows:
+        fields = list(dict.fromkeys(key for row in rows for key in row))
+        with (output / "summary.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fields)
+            writer.writeheader()
+            writer.writerows(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--discover", action="store_true")
+    parser.add_argument("--toolchain", action="store_true")
+    parser.add_argument("--compiler", choices=("gcc", "clang"), default="gcc")
+    parser.add_argument("--config", choices=("Release", "Debug", "RelWithDebInfo"), default="Release")
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--environment", default="local")
+    parser.add_argument("--run-id")
+    parser.add_argument("--screening", action="store_true",
+                        help="keep CPU-limited trial results out of the standard performance history")
+    parser.add_argument("--targets", nargs="+")
+    parser.add_argument("--cmake-arg", action="append", default=[])
+    parser.add_argument("--skip-validation", action="store_true")
+    parser.add_argument("--sanitizers", action="store_true")
+    parser.add_argument("--perf", action="store_true")
+    plan = parser.add_mutually_exclusive_group()
+    plan.add_argument("--smoke", action="store_true")
+    plan.add_argument("--plan", type=lambda value: Path(value).resolve())
+    plan.add_argument("--matrix", action="store_true")
+    parser.add_argument("--family", action="append", default=[])
+    parser.add_argument("--variant", action="append", default=[])
+    parser.add_argument("--train-seconds", type=int, default=3)
+    parser.add_argument("--source-metadata", type=lambda value: Path(value).resolve())
+    parser.add_argument("--training-wav", type=lambda value: Path(value).resolve())
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    discover(output / "environment-before.json")
+    if not args.discover:
+        try:
+            run(args, output)
+        finally:
+            discover(output / "environment-after.json")
+
+
+if __name__ == "__main__":
+    main()

@@ -172,7 +172,11 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
 #ifdef LUM_PHI_COMPACT
 #define LUM_PHI_MATRIX LumCompactPhi *Phi
 #define LUM_PHI_DIAGONAL(i) Phi->diagonal[(i)]
+#ifdef LUM_PHI_INDEXED
+#define LUM_PHI_VALUE(row, column) lum_compact_phi_read_indexed(&Phi, (row), (column))
+#else
 #define LUM_PHI_VALUE(row, column) lum_compact_phi_read(&Phi, (row), (column))
+#endif
 #else
 #define LUM_PHI_MATRIX word32_t Phi[L_SUBFRAME][L_SUBFRAME]
 #define LUM_PHI_DIAGONAL(i) Phi[(i)][(i)]
@@ -202,7 +206,9 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
     source = replace(source, diagonal_start, '#ifndef LUM_PHI_FUSED\n' + diagonal_start)
     source = replace(source, normalize_start, '#endif\n' + normalize_start)
     sign_start = '\t/* modify the signs according to eq56 */'
-    source = replace(source, sign_start, '''#ifdef LUM_PHI_COMPACT
+    source = replace(source, sign_start, '''#ifdef LUM_PHI_INDEXED
+\tlum_fused_phi_indexed(impulseResponse, correlationSignalSign, PhiScaling, Phi);
+#elif defined(LUM_PHI_COMPACT)
 \tlum_fused_phi_compact(impulseResponse, correlationSignalSign, PhiScaling, Phi);
 #elif defined(LUM_PULSE_PAIRS_DIRECT)
 \tlum_fused_phi_with_blocks(impulseResponse, correlationSignalSign, PhiScaling, Phi, track_blocks);

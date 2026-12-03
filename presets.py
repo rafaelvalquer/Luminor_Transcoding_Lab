@@ -1,0 +1,27 @@
+"""Versioned test presets. All values are editable in UI before execution."""
+VERSION='0.2.0'
+BASE={'calls':200,'workers':1,'seconds':30,'warmup':5,'ptime':20,'batch':8,'seed':174,'repeat':3,'mode':'throughput','law':'pcma','traffic':'aligned','audio':'synthetic','direction':'encode','affinity':True,'sweep':False,'profile':False}
+CORE=['baseline','scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
+BATCH=['baseline','avx2-multi','avx2-multi-fast','avx2-combined-multi','avx2-auto']
+SHORT=['baseline','scalar','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
+def preset(id,name,description,engines,**kwargs):
+ c={**BASE,**kwargs,'engines':engines}; c['max_calls']=kwargs.get('max_calls',c['calls']);return {'id':id,'name':name,'description':description,'config':c}
+PRESETS=[
+ preset('quick','01 · Triagem rápida','Encoder, baseline e novos hotspots. Sem agendamento.',SHORT,seconds=10,warmup=2,repeat=2),
+ preset('encoder','02 · Encoder — completo','Compara todos os backends, inclusive LPC da v0.1.',CORE),
+ *[preset(f'mc{b}',f'03 · Multi-channel MC{b}',f'Mesma carga com lote {b}; compara as duas gerações de LPC e versão combinada.',BATCH,batch=b) for b in (4,8,16)],
+ preset('decode','04 · Decoder — controle','Não esperamos ganho: decoder não foi vetorizado. Detecta viés ou overhead.', ['baseline','scalar','avx2-combined'],direction='decode'),
+ preset('both-throughput','05 · Bidirecional throughput','Codec nos dois sentidos, sem timer.', ['baseline','scalar','avx2-combined','avx2-combined-multi','avx2-auto'],direction='both'),
+ preset('rt100','06 · Tempo real 100','Carga inicial conservadora, chegada escalonada.', ['baseline','scalar','avx2-combined','avx2-combined-multi','avx2-auto'],calls=100,mode='realtime',traffic='staggered',direction='both',seconds=60),
+ preset('rt200','07 · Tempo real 200','Reproduz a carga anterior; separa fila, timer e serviço.', ['baseline','scalar','avx2-single','avx2-multi','avx2-combined','avx2-combined-multi','avx2-auto'],mode='realtime',traffic='staggered',direction='both',seconds=60),
+ preset('rt-aligned','08 · Rajadas 200','Mesma carga de tempo real com chegada sincronizada.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],mode='realtime',direction='both',seconds=60),
+ preset('profile-encode','09 · Profiling interno encoder','Execução instrumentada, separada dos benchmarks de capacidade.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],profile=True,seconds=10,warmup=2,repeat=1),
+ preset('profile-both','10 · Profiling bidirecional','Divide custo por função em ambos os sentidos.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],profile=True,direction='both',seconds=10,warmup=2,repeat=1),
+ preset('compiler','11 · Otimizações GCC','O3 original, O2, native, no-vector, LTO e PGO (se compilado e validado).', ['baseline','baseline-o2','baseline-native','baseline-novec','baseline-lto','baseline-pgo']),
+ preset('pcmu','12 · Validação PCMU','Verifica segunda lei G.711 sob carga.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],law='pcmu',direction='both'),
+ preset('silence','13 · Silêncio (VAD off)','Áudio zero; processamento continua ativo.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],audio='silence',direction='both'),
+ *[preset(f'cores{n}',f'14 · Escala {n} workers',f'Throughput bidirecional com {n} workers.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],workers=n,calls=200*n,direction='both') for n in (1,2,4,8,16)],
+ *[preset(f'capacity{n}',f'15 · Capacidade {n} workers','Busca progressiva até o limite configurado. Pode exigir muitas execuções.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],workers=n,calls=25*n,max_calls=1000*n,mode='realtime',traffic='staggered',direction='both',seconds=30,repeat=1,sweep=True) for n in (1,2,4,8)],
+]
+BY_ID={p['id']:p for p in PRESETS}
+SUITES=[{'id':'quick','name':'Triagem rápida','ids':['quick','profile-encode']}, {'id':'research','name':'Pesquisa completa (recomendado)','ids':['encoder','mc4','mc8','mc16','decode','both-throughput','rt100','rt200','rt-aligned','profile-encode','profile-both','compiler','pcmu','silence']},{'id':'multicore','name':'Escalabilidade multicore','ids':['cores1','cores2','cores4','cores8','cores16']},{'id':'capacity','name':'Capacidade sustentável','ids':['capacity1','capacity2','capacity4','capacity8']}]

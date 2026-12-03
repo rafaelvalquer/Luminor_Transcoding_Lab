@@ -1,0 +1,114 @@
+"""Fetch pinned upstream, preserve baseline, generate experimental source tree."""
+import pathlib, urllib.request, zipfile, shutil, hashlib, re, sys, os
+ROOT=pathlib.Path(__file__).resolve().parents[1]; V=ROOT/'vendor'; SHA='faaa895862165acde6df8add722ba4f85a25007d'; URL=f'https://codeload.github.com/BelledonneCommunications/bcg729/zip/{SHA}'
+def replace(s,a,b):
+    if s.count(a)!=1: raise RuntimeError('Unexpected upstream pattern: '+a[:90])
+    return s.replace(a,b,1)
+def patch(base,candidate):
+    if candidate.exists(): shutil.rmtree(candidate)
+    shutil.copytree(base,candidate)
+    p=candidate/'src/computeLP.c'; s=p.read_text(encoding='utf-8'); sig='void computeLP(word16_t signal[], word16_t LPCoefficientsQ12[], word32_t reflectionCoefficients[], word32_t autoCorrelationCoefficients[], word32_t noLagAutocorrelationCoefficients[], int8_t *autoCorrelationCoefficientsScale, uint8_t autoCorrelationCoefficientsNumber)'
+    s=replace(s,sig,sig.replace('void computeLP','void luminorComputeLP').replace('Number)','Number, const int64_t *raw)'))
+    s=replace(s,'for (i=0; i<L_LP_ANALYSIS_WINDOW; i++) {\n\t\twindowedSignal[i]', 'if (!raw) for (i=0; i<L_LP_ANALYSIS_WINDOW; i++) {\n\t\twindowedSignal[i]')
+    s=replace(s,'for (i=0; i<L_LP_ANALYSIS_WINDOW; i++) {\n\t\tacc64 = MAC64(acc64, windowedSignal[i], windowedSignal[i]);\n\t}', 'if (raw) acc64 = raw[0];\n\telse for (i=0; i<L_LP_ANALYSIS_WINDOW; i++) {\n\t\tacc64 = MAC64(acc64, windowedSignal[i], windowedSignal[i]);\n\t}')
+    s=replace(s,'acc64=0;\n\t\t\tfor (j=i; j<L_LP_ANALYSIS_WINDOW; j++) {','acc64=0;\n\t\t\tif (raw) acc64 = raw[i];\n\t\t\telse for (j=i; j<L_LP_ANALYSIS_WINDOW; j++) {')
+    s=replace(s,'word32_t acc32=0;\n\t\t\tfor (j=i; j<L_LP_ANALYSIS_WINDOW; j++) {','word32_t acc32=0;\n\t\t\tif (raw) acc32 = (word32_t)raw[i];\n\t\t\telse for (j=i; j<L_LP_ANALYSIS_WINDOW; j++) {')
+    s+='\n'+sig+' {\n luminorComputeLP(signal,LPCoefficientsQ12,reflectionCoefficients,autoCorrelationCoefficients,noLagAutocorrelationCoefficients,autoCorrelationCoefficientsScale,autoCorrelationCoefficientsNumber,0);\n}\n'; p.write_text(s,encoding='utf-8')
+    p=candidate/'src/encoder.c'; s=p.read_text(encoding='utf-8'); sig='void bcg729Encoder(bcg729EncoderChannelContextStruct *encoderChannelContext, const int16_t inputFrame[], uint8_t bitStream[], uint8_t *bitStreamLength)'
+    decl='''\n#include "luminor_simd.h"
+#include "luminor_runtime.h"
+#include "codebooks.h"
+void luminorComputeLP(word16_t[], word16_t[], word32_t[], word32_t[], word32_t[], int8_t*, uint8_t, const int64_t*);
+'''
+    s=replace(s,sig,decl+'\n'+sig.replace('void bcg729Encoder','static void luminorEncodePrepared').replace('*bitStreamLength)','*bitStreamLength, const int64_t *raw)'))
+    s=replace(s,'preProcessing(encoderChannelContext, inputFrame, encoderChannelContext->signalLastInputFrame);','if (!raw) preProcessing(encoderChannelContext, inputFrame, encoderChannelContext->signalLastInputFrame);')
+    call='computeLP(encoderChannelContext->signalBuffer, LPCoefficients, reflectionCoefficients, autoCorrelationCoefficients, noLagAutoCorrelationCoefficients, &autoCorrelationCoefficientsScale, (encoderChannelContext->VADChannelContext != NULL)?(NB_LSP_COEFF+3):(NB_LSP_COEFF+1));'
+    s=replace(s,call,call.replace('computeLP(', 'luminorComputeLP(').replace('));', '), raw);'))
+    s+='\n'+sig+''' {
+ luminorEncodePrepared(encoderChannelContext,inputFrame,bitStream,bitStreamLength,0);
+}
+/* Experimental: only LPC autocorrelation is vectorized across independent channels. */
+void luminorBatchEncode(bcg729EncoderChannelContextStruct **ctx, const int16_t **pcm, uint8_t **out, uint8_t *lengths, int count, int mode) {
+ int16_t windows[16][240];
+ int64_t raw[16][13];
+ int c,i;
+ if (count<1 || count>16) return;
+ { LUM_SCOPE(P_WINDOW);
+ for(c=0;c<count;c++) {
+   preProcessing(ctx[c], pcm[c], ctx[c]->signalLastInputFrame);
+   for(i=0;i<240;i++) windows[c][i] = MULT16_16_P15(ctx[c]->signalBuffer[i],wlp[i]);
+ }
+ }
+ { LUM_SCOPE(P_LPC_SIMD);
+ if(mode==1) for(c=0;c<count;c++) luminor_corr_single(windows[c],raw[c]);
+ else if(mode==2) for(c=0;c<count;c++) luminor_corr_single_fast(windows[c],raw[c],ctx[c]->VADChannelContext?13:11);
+ else if(mode==3) { int lags=11; for(c=0;c<count;c++) if(ctx[c]->VADChannelContext) lags=13; luminor_corr_multi_fast(windows,count,raw,lags); }
+ else if(mode==4 && count<8) for(c=0;c<count;c++) luminor_corr_single_fast(windows[c],raw[c],ctx[c]->VADChannelContext?13:11);
+ else luminor_corr_multi(windows,count,raw);
+ }
+ for(c=0;c<count;c++) luminorEncodePrepared(ctx[c],pcm[c],out[c],&lengths[c],raw[c]);
+}
+'''; p.write_text(s,encoding='utf-8')
+    # AVX2 experiments change only independent dot products. Preserve search order, ties,
+    # fixed-point arithmetic and the scalar paths. Reject unexpected upstream revisions.
+    p=candidate/'src/findOpenLoopPitchDelay.c'; s=p.read_text(encoding='utf-8')
+    s='#include "luminor_runtime.h"\n'+s
+    s=replace(s,'for (i=0; i<L_FRAME; i+=2,j+=2) {', 'if (luminor_get_flags() & LUM_PITCH) return luminor_pitch_dot(inputSignal, inputSignal-index);\n\tfor (i=0; i<L_FRAME; i+=2,j+=2) {')
+    p.write_text(s,encoding='utf-8')
+    p=candidate/'src/fixedCodebookSearch.c'; s=p.read_text(encoding='utf-8')
+    s='#include "luminor_runtime.h"\n'+s
+    s=replace(s,'correlationSignal32[n] = 0;\n\t\tfor (i=n; i<L_SUBFRAME; i++) {','correlationSignal32[n] = 0;\n\t\tif (luminor_get_flags() & LUM_FIXED) correlationSignal32[n] = luminor_dot32(fixedCodebookTargetSignal+n, impulseResponse, L_SUBFRAME-n);\n\t\telse for (i=n; i<L_SUBFRAME; i++) {')
+    p.write_text(s,encoding='utf-8')
+    p=candidate/'src/adaptativeCodebookSearch.c'; s=p.read_text(encoding='utf-8')
+    s='#include "luminor_runtime.h"\n'+s
+    s=replace(s,'for (j=0; j<L_SUBFRAME; j++) {\n\t\t\tcorrelation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);','if (luminor_get_flags() & LUM_ADAPTIVE) correlation = luminor_q12_dot(excitationVector-i, backwardFilteredTargetSignal, L_SUBFRAME);\n\t\telse for (j=0; j<L_SUBFRAME; j++) {\n\t\t\tcorrelation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);')
+    p.write_text(s,encoding='utf-8')
+    instrument(candidate,True)
+
+# Only compiled in dedicated profile binaries. Normal benchmarks have no timers in codec.
+PROFILE_FUNCTIONS={
+ 'computeLP.c': [('computeLP','P_LPC'),('autoCorrelation2LP','P_LEVINSON')],
+ 'LP2LSPConversion.c':[('LP2LSPConversion','P_LSP_CONV')],
+ 'LSPQuantization.c':[('LSPQuantization','P_LSP_QUANT')],
+ 'computeWeightedSpeech.c':[('computeWeightedSpeech','P_WEIGHTED')],
+ 'findOpenLoopPitchDelay.c':[('findOpenLoopPitchDelay','P_PITCH'),('getCorrelation','P_PITCH_CORR')],
+ 'adaptativeCodebookSearch.c':[('adaptativeCodebookSearch','P_ADAPTIVE')],
+ 'computeAdaptativeCodebookGain.c':[('computeAdaptativeCodebookGain','P_GAIN_ADAPT')],
+ 'fixedCodebookSearch.c':[('fixedCodebookSearch','P_FIXED'),('computeImpulseResponseCorrelationMatrix','P_PHI'),('computePhiDiagonal','P_PHI_DIAGONAL')],
+ 'gainQuantization.c':[('gainQuantization','P_GAIN_QUANT')],
+ 'LPSynthesisFilter.c':[('LPSynthesisFilter','P_SYNTH')],
+ 'preProcessing.c':[('preProcessing','P_PREPROCESS')],
+ 'postFilter.c':[('postFilter','P_POSTFILTER')],
+ 'postProcessing.c':[('postProcessing','P_POSTPROCESS')],
+ 'utils.c':[('synthesisFilter','P_SYNTH'),('correlateVectors','P_CORRELATE')],
+}
+def instrument(tree,candidate=False):
+    for filename, functions in PROFILE_FUNCTIONS.items():
+        p=tree/'src'/filename; s=p.read_text(encoding='utf-8')
+        if '#include "luminor_runtime.h"' not in s:s='#include "luminor_runtime.h"\n'+s
+        for name,phase in functions:
+            if candidate and name=='computeLP':name='luminorComputeLP'
+            pattern=r'(?m)^[^\n;{}/*]*\b'+re.escape(name)+r'\s*\([^;{}]*?\)\s*\{'
+            s,n=re.subn(pattern,lambda m:m.group(0)+'\n LUM_SCOPE('+phase+');',s)
+            if n!=1:raise RuntimeError(f'Profiler: unexpected definition {filename}:{name}, matches={n}')
+        p.write_text(s,encoding='utf-8')
+
+def main():
+    V.mkdir(exist_ok=True); base=V/'bcg729-baseline'; candidate=V/'bcg729-candidate'; archive=V/'bcg729.zip'
+    if not base.exists():
+        if not archive.exists():
+            print('Baixando bcg729 1.1.1 commit '+SHA,flush=True)
+            tmp=archive.with_suffix('.tmp'); urllib.request.urlretrieve(URL,tmp); tmp.replace(archive)
+        with zipfile.ZipFile(archive) as z:
+            root=f'bcg729-{SHA}/'; members=z.infolist()
+            if not members or not all(m.filename.startswith(root) and '..' not in pathlib.PurePosixPath(m.filename).parts for m in members): raise RuntimeError('Archive does not match pinned commit')
+            z.extractall(V)
+        (V/f'bcg729-{SHA}').rename(base)
+    if not (base/'src/encoder.c').exists(): raise RuntimeError('Missing upstream encoder')
+    patch(base,candidate)
+    profile=V/'bcg729-profile'
+    if profile.exists():shutil.rmtree(profile)
+    shutil.copytree(base,profile)
+    instrument(profile)
+    print('Baseline preservado; candidato gerado. '+SHA)
+if __name__=='__main__': main()

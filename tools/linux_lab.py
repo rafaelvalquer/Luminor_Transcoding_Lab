@@ -207,6 +207,8 @@ def run_matrix(args, source, output, cc, cxx, env):
                        "--repeat", str(args.matrix_benchmark), "--seconds", "2"]
             if args.source_metadata:
                 command.extend(["--source-metadata", str(args.source_metadata)])
+            if args.matrix_wav:
+                command.extend(["--wav", str(args.matrix_wav), "--wav-spread"])
             manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
             available, _ = research_cases("compiler", {})
             selected = []
@@ -438,6 +440,7 @@ def main():
                         help="measure validated baseline configurations after compiling the matrix")
     parser.add_argument("--matrix-direction", action="append", choices=("encode", "decode", "both"),
                         help="run the matrix benchmark separately for each selected direction")
+    parser.add_argument("--matrix-wav", type=Path, help="voice evaluation WAV for the paired matrix benchmark")
     parser.add_argument("--source-metadata", type=lambda value: Path(value).resolve())
     parser.add_argument("--training-wav", type=lambda value: Path(value).resolve())
     args = parser.parse_args()
@@ -447,6 +450,8 @@ def main():
         parser.error("--matrix-benchmark requires --matrix and a positive repetition count")
     if args.matrix_direction and not args.matrix_benchmark:
         parser.error("--matrix-direction requires --matrix-benchmark")
+    if args.matrix_wav and not args.matrix_benchmark:
+        parser.error("--matrix-wav requires --matrix-benchmark")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     discover(output / "environment-before.json")

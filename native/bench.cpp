@@ -102,7 +102,7 @@ struct Config {
  std::string backend="baseline",mode="realtime",law="pcma",traffic="staggered",
              audio="synthetic",wav,direction="both",affinity="none",cpus,
              pipeline="full",timer="native";
- bool telemetry=true,checksum=true,private_corpus=false;
+ bool telemetry=true,checksum=true,private_corpus=false,wav_spread=false;
 };
 static PCM synthetic(int stream,int f,int seed){PCM p{};std::mt19937 gen((uint32_t)seed*16777619u+(uint32_t)stream*7919u+f);for(int i=0;i<80;i++){double t=(f*80+i)/8000.0;double envelope=0.15+0.75*std::pow(std::sin(t*2.1+stream),2);double hz=110+stream*13+24*std::sin(t*2.3);double v=0;for(int h=1;h<=5;h++)v+=std::sin(6.283185307179586*hz*h*t+stream*.3*h)/h;p[i]=(int16_t)std::clamp(v*envelope*8500+((int)(gen()%801)-400),-32768.0,32767.0);}return p;}
 static uint32_t le(const unsigned char*p,int n){uint32_t v=0;for(int i=0;i<n;i++)v|=(uint32_t)p[i]<<(8*i);return v;}
@@ -121,8 +121,11 @@ static Corpus corpus(const Config& c){
  const bool prepare_pcm=c.pipeline=="codec"||c.pipeline=="channel";
  if(prepare_pcm)result.prepared_pcm.resize(streams);
  auto wav=c.audio=="wav"?read_wav(c.wav):std::vector<int16_t>{};
+ const size_t wav_frames=wav.size()/80;
  const bool pcma=c.law=="pcma";
  for(int s=0;s<streams;s++){
+  const size_t start_a=c.wav_spread ? (s*wav_frames/streams)*80 : s*1433;
+  const size_t start_b=c.wav_spread ? ((2*s+1)*wav_frames/(2*streams))*80 : s*2317+1901;
   auto enc=make_enc();
   result.encoded[s].resize(frames);
   if(prepare_pcm)result.prepared_pcm[s].resize(frames);
@@ -130,8 +133,8 @@ static Corpus corpus(const Config& c){
    auto a=synthetic(s,f,c.seed),b=synthetic(s+17,f,c.seed);
    if(c.audio=="silence"){a.fill(0);b.fill(0);}
    if(!wav.empty())for(int i=0;i<80;i++){
-    a[i]=wav[(s*1433+f*80+i)%wav.size()];
-    b[i]=wav[(s*2317+1901+f*80+i)%wav.size()];
+    a[i]=wav[(start_a+f*80+i)%wav.size()];
+    b[i]=wav[(start_b+f*80+i)%wav.size()];
    }
    auto& input=result.encoded[s][f];
    for(int i=0;i<80;i++){
@@ -527,6 +530,7 @@ static Config parse(int argc,char**argv){
   else if(k=="--traffic")c.traffic=v;
   else if(k=="--audio")c.audio=v;
   else if(k=="--wav")c.wav=v;
+  else if(k=="--wav-spread")c.wav_spread=flag();
   else if(k=="--direction")c.direction=v;
   else if(k=="--affinity")c.affinity=v=="1"?"logical":v=="0"?"none":v;
   else if(k=="--cpus")c.cpus=v;
@@ -547,7 +551,7 @@ static Config parse(int argc,char**argv){
     (c.ptime!=10&&c.ptime!=20&&c.ptime!=30&&c.ptime!=40)||c.batch<1||c.batch>16||
     (c.mode!="realtime"&&c.mode!="throughput")||(c.law!="pcma"&&c.law!="pcmu")||
     (c.traffic!="staggered"&&c.traffic!="aligned")||
-    (c.audio!="synthetic"&&c.audio!="silence"&&c.audio!="wav")||
+    (c.audio!="synthetic"&&c.audio!="silence"&&c.audio!="wav")||(c.wav_spread&&c.audio!="wav")||
     (c.direction!="both"&&c.direction!="encode"&&c.direction!="decode")||
     c.scheduler_work<0||c.scheduler_work>100000||c.channel_offset<0||c.channel_offset>20000||
     c.channel_stride<1||c.channel_stride>64||c.sync_start_ns<0||

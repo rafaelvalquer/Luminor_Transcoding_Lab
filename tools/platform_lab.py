@@ -180,6 +180,8 @@ def main():
         lab_args.extend(["--itu-archive", "datasets/itu-g729-2012.zip"])
     if args.training_dataset:
         lab_args.extend(["--training-wav", "datasets/pgo-training.wav"])
+    if args.dataset and "--matrix" in lab_args:
+        lab_args.extend(["--matrix-wav", "datasets/input.wav"])
     environment = "aws-intel-8259cl" if args.environment == "aws" else "docker-linux-amd-5950x"
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{uuid4().hex[:8]}"
     output = ROOT / "results" / environment / f"run-{run_id}"

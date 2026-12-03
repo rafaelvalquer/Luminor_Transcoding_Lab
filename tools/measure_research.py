@@ -171,6 +171,7 @@ def main():
     parser.add_argument('--seed', type=int, default=174)
     parser.add_argument('--wav', type=lambda value: Path(value).resolve(),
                         help='PCM16 mono 8 kHz evaluation input')
+    parser.add_argument('--wav-spread', action='store_true', help='distribute stream starts over the WAV')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
@@ -181,6 +182,8 @@ def main():
         parser.error('Invalid repeat or duration')
     if args.wav and not args.wav.is_file():
         parser.error(f'WAV not found: {args.wav}')
+    if args.wav_spread and not args.wav:
+        parser.error('--wav-spread requires --wav')
     bin_dir = (args.build_dir / 'bin').resolve()
     suffix = '.exe' if os.name == 'nt' else ''
 
@@ -253,6 +256,8 @@ def main():
                           'seed': args.seed, 'affinity': 'physical'}
                 if args.wav:
                     config.update(audio='wav', wav=str(args.wav))
+                    if args.wav_spread:
+                        config['wav_spread'] = True
                 config.update(available[name])
                 if args.direction:
                     config['direction'] = args.direction

@@ -18,7 +18,7 @@ import wave
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PULSE_PAIRS_FAMILIES = ("pulse-pairs-avx2", "pulse-pairs-fused", "pulse-pairs-direct")
+PULSE_PAIRS_FAMILIES = ("pulse-pairs-avx2", "pulse-pairs-fused", "pulse-pairs-direct", "pulse-pairs-sparse")
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
@@ -252,7 +252,7 @@ class MatrixRun:
         if any(kind.startswith("pulse-pairs-") for kind, _, _ in entries):
             self.compile("build-pulse-pairs-edges", "pulse-pairs-test")
             self.run("test-pulse-pairs-edges", self.executable("pulse-pairs-test"))
-        if any(kind.startswith("pulse-pairs-direct-") for kind, _, _ in entries):
+        if any(kind.startswith(("pulse-pairs-direct-", "pulse-pairs-sparse-")) for kind, _, _ in entries):
             self.compile("build-direct-phi-edges", "phi-fused-test")
             self.run("test-direct-phi-edges", self.executable("phi-fused-test"))
         if any(kind.startswith("pitch-parallel-") for kind, _, _ in entries):

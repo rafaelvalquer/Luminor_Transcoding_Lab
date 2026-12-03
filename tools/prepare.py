@@ -187,6 +187,8 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
     sign_start = '\t/* modify the signs according to eq56 */'
     source = replace(source, sign_start, '''#ifdef LUM_PULSE_PAIRS_DIRECT
 \tlum_fused_phi_with_blocks(impulseResponse, correlationSignalSign, PhiScaling, Phi, track_blocks);
+#elif defined(LUM_PHI_SPARSE)
+\tlum_fused_phi_sparse(impulseResponse, correlationSignalSign, PhiScaling, Phi);
 #elif defined(LUM_PHI_FUSED)
 \tlum_fused_phi_diagonals(impulseResponse, correlationSignalSign, PhiScaling, Phi);
 #else

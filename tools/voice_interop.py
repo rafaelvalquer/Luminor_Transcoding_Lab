@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+import wave
 
 if __package__:
     from .itu_annex_a import PAYLOAD_BYTES, PCM_FRAME_BYTES, SERIAL_FRAME, compare, engine_arg, read_serial, sha256
@@ -30,8 +31,14 @@ def serial_payloads(data):
 
 
 def trial(audio, engines, ffmpeg, itu_encoder, itu_decoder, directory):
-    pcm = run(ffmpeg, '-nostdin', '-v', 'error', '-i', audio, '-map', '0:a:0',
-              '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1')
+    if ffmpeg:
+        pcm = run(ffmpeg, '-nostdin', '-v', 'error', '-i', audio, '-map', '0:a:0',
+                  '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1')
+    else:
+        with wave.open(str(audio), 'rb') as wav:
+            if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 8000):
+                raise ValueError(f'{audio} must be mono PCM16 at 8 kHz when --ffmpeg is omitted')
+            pcm = wav.readframes(wav.getnframes())
     frames, tail = divmod(len(pcm), PCM_FRAME_BYTES)
     if not frames or len(pcm) % 2:
         raise ValueError(f'Invalid PCM16 from {audio}')
@@ -79,7 +86,7 @@ def trial(audio, engines, ffmpeg, itu_encoder, itu_decoder, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('audio', type=Path, nargs='+')
-    parser.add_argument('--ffmpeg', required=True)
+    parser.add_argument('--ffmpeg', help='required for audio other than mono PCM16 WAV at 8 kHz')
     parser.add_argument('--itu-encoder', required=True, type=Path)
     parser.add_argument('--itu-decoder', required=True, type=Path)
     parser.add_argument('--engine', required=True, action='append', type=engine_arg,
@@ -91,7 +98,8 @@ def main():
         parser.error('Provide a reference and at least one candidate, with distinct names')
     with TemporaryDirectory() as temp:
         rows = [trial(path, engines, args.ffmpeg, args.itu_encoder, args.itu_decoder, Path(temp)) for path in args.audio]
-    report = {'lab_reference': next(iter(engines)), 'ffmpeg': run(args.ffmpeg, '-version').splitlines()[0].decode(),
+    report = {'lab_reference': next(iter(engines)),
+              'ffmpeg': run(args.ffmpeg, '-version').splitlines()[0].decode() if args.ffmpeg else None,
               'engine_sha256': {name: sha256(binary.read_bytes()) for name, binary in engines.items()},
               'itu_encoder_sha256': sha256(args.itu_encoder.read_bytes()),
               'itu_decoder_sha256': sha256(args.itu_decoder.read_bytes()), 'utterances': rows}

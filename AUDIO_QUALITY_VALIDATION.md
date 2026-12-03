@@ -17,3 +17,5 @@ A build Debug com Clang 19.1.7, AddressSanitizer e UndefinedBehaviorSanitizer co
 ### Comparação com a referência Annex A
 
 A variante `fixed-wrap-o3` reproduziu a saída do bcg729 em todos os 17.536 quadros dos vetores Annex A de 2012, tanto no Windows quanto no Docker com UBSan sem recuperação. As duas builds divergiram da saída publicada pela ITU em 8.272 de 8.276 quadros codificados e 9.257 de 9.260 quadros decodificados. O código oficial recompilado reproduziu as 17 séries e decodificou os 8.276 quadros do bcg729 com a contagem de amostras esperada. O teste verifica a leitura dos payloads. A avaliação perceptual e a localização das divergências com a ITU continuam pendentes. [EXP-048](experiments/EXP-048.md) · [Pacote oficial G.729](https://www.itu.int/rec/T-REC-G.729-201206-I/en)
+
+A variante `phi-fused-o3` também reproduziu os 17.536 quadros do bcg729 no Docker sob UBSan sem recuperação. O teste direto da matriz Phi verificou 256 vetores, cinco escalas e todas as células. [EXP-050](experiments/EXP-050.md)

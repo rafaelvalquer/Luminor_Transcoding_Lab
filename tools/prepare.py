@@ -126,6 +126,30 @@ def instrument(tree,candidate=False):
             if n!=1:raise RuntimeError(f'Profiler: unexpected definition {filename}:{name}, matches={n}')
         p.write_text(s,encoding='utf-8')
 
+def add_fused_phi(source):
+    source = replace(source, '#include "basicOperationsMacros.h"', '''#include "basicOperationsMacros.h"
+#ifdef LUM_PHI_FUSED
+#include "fused_phi.h"
+_Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subframe");
+#endif''')
+    for line in ('\tint correlationSignalSignInv[L_SUBFRAME];',
+                 '\t\t\tcorrelationSignalSignInv[i] = -1;',
+                 '\t\t\tcorrelationSignalSignInv[i] = 1;'):
+        source = replace(source, line, '#ifndef LUM_PHI_FUSED\n' + line + '\n#endif')
+    diagonal_start = '\t/* Compute all diagonals but the 34, 29, 24, 19, 14, 9 and 4*/'
+    normalize_start = '\t/* correlationSignal -> absolute value and get sign (and his inverse in an array) */'
+    source = replace(source, diagonal_start, '#ifndef LUM_PHI_FUSED\n' + diagonal_start)
+    source = replace(source, normalize_start, '#endif\n' + normalize_start)
+    sign_start = '\t/* modify the signs according to eq56 */'
+    source = replace(source, sign_start, '''#ifdef LUM_PHI_FUSED
+\tlum_fused_phi_diagonals(impulseResponse, correlationSignalSign, PhiScaling, Phi);
+#else
+''' + sign_start)
+    diagonal_comment = '/* compute a diagonal of Phi values:'
+    matrix, remainder = source.split(diagonal_comment, 1)
+    end = matrix.rindex('\treturn;')
+    return matrix[:end] + '#endif\n' + matrix[end:] + diagonal_comment + remainder
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
@@ -180,6 +204,8 @@ def make_fixed_wrap(base, tree):
             source = replace(source, '#include "basicOperationsMacros.h"',
                              '#include "basicOperationsMacros.h"\n#include "fixed_wrap.h"')
         path.write_text(source, encoding='utf-8')
+    path = tree / 'src' / 'fixedCodebookSearch.c'
+    path.write_text(add_fused_phi(path.read_text(encoding='utf-8')), encoding='utf-8')
 
 def main():
     V.mkdir(exist_ok=True); base=V/'bcg729-baseline'; candidate=V/'bcg729-candidate'; archive=V/'bcg729.zip'

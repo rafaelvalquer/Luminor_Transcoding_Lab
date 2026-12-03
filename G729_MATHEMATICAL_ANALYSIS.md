@@ -14,4 +14,6 @@ Na busca interna, a contribuição `ADD32(Phi[j][j], ADD32(Phi[j][m2], Phi[j][m3
 
 ## Critério para vetorização
 
+O experimento de fusão calcula fora da diagonal principal apenas lags que não são múltiplos de cinco, como o upstream. Cada diagonal produz os mesmos prefixos `Σ h[k]h[k + lag]`. Determinada a escala pela diagonal principal, o valor ajustado por sinal pode ser gravado diretamente nas posições simétricas. A busca continua lendo a matriz densa e preserva seus critérios de desempate. [EXP-050](experiments/EXP-050.md)
+
 Uma reorganização precisa preservar saturações, deslocamentos, formatos Q, ordenação de desempates e efeitos sobre o estado. Para uma região que representa fração `P` do custo original, com ganho `S` e custo adicional normalizado `O`, o ganho global previsto é `1 / ((1 - P) + P/S + O)`. No batching, `O` inclui cópias, transposição e publicação do resultado. Os tempos inclusivos do profiler ajudam a localizar regiões amplas. Os tempos exclusivos instrumentados incluem overhead dos relógios e devem ser confrontados com amostragem e medições sem instrumentação. [Revisão científica](SCIENTIFIC_LITERATURE_REVIEW.md)

@@ -186,8 +186,8 @@ def run_matrix(args, source, output, cc, cxx, env):
     if args.training_wav:
         flags.extend(["--training-wav", str(args.training_wav)])
     if args.sanitizers:
-        if set(args.family) != {"fixed-wrap"}:
-            raise ValueError("--matrix --sanitizers requires --family fixed-wrap")
+        if not args.family or set(args.family) - {"fixed-wrap", "phi-fused"}:
+            raise ValueError("--matrix --sanitizers requires --family fixed-wrap or --family phi-fused")
         flags.append("--fixed-wrap-ubsan")
     try:
         record(["python3", "tools/compiler_matrix.py", *flags], output / "compiler-matrix.log", env=env)
@@ -218,7 +218,7 @@ def run(args, output):
         discover(output / "environment-toolchain.json")
 
     if args.itu_archive:
-        targets = ["itu-annex-a-baseline", "itu-annex-a-fixed-wrap-o3"]
+        targets = ["itu-annex-a-baseline", "itu-annex-a-fixed-wrap-o3", "itu-annex-a-phi-fused-o3"]
     elif args.process_topology:
         targets = ["lab-baseline"]
     else:
@@ -265,6 +265,7 @@ def run(args, output):
         record(["python3", "tools/itu_annex_a.py", str(args.itu_archive),
                 "--engine", f"baseline={binaries[targets[0]]}",
                 "--engine", f"fixed-wrap={binaries[targets[1]]}",
+                "--engine", f"phi-fused={binaries[targets[2]]}",
                 "--report", str(output / "itu-annex-a.json")], output / "itu-annex-a.log", env=env)
         return
     if not args.skip_validation:

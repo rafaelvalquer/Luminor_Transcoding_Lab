@@ -25,6 +25,7 @@ FAMILIES = {
     "combined-static": ("avx2-combined",),
     "phi-hoist": ("scalar",),
     "fixed-wrap": ("baseline",),
+    "phi-fused": ("baseline",),
 }
 VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -159,6 +160,12 @@ class MatrixRun:
             self.compile("build-fixed-wrap-edges", "fixed-wrap-test")
             self.run("test-fixed-wrap-edges", self.executable("fixed-wrap-test"))
             self.run("selftest-fixed-wrap", self.executable(f"lab-{kind}"), "--selftest")
+        if kind == "phi-fused-o3":
+            self.compile("build-phi-fused-edges", "phi-fused-test")
+            self.run("test-phi-fused-edges", self.executable("phi-fused-test"))
+            self.run("selftest-phi-fused", self.executable(f"lab-{kind}"), "--selftest")
+        if kind in {"fixed-wrap-native-lto", "phi-fused-native-lto"}:
+            self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
         for mode in modes:
             self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
             data = trace.read_bytes()
@@ -203,8 +210,8 @@ class MatrixRun:
                 reason = None
                 if family == "phi-hoist" and variant != "o3":
                     reason = "Phi ablation is O3 only"
-                elif family == "fixed-wrap" and variant != "o3":
-                    reason = "Fixed-width arithmetic ablation is O3 only"
+                elif family in {"fixed-wrap", "phi-fused"} and variant not in ("o3", "native-lto"):
+                    reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
                 elif variant.endswith("lto") and support["ipo"] not in ("ON", "TRUE", "YES", "1"):
@@ -266,8 +273,8 @@ def main():
     args = parser.parse_args()
     if args.train_seconds > 3600:
         parser.error("--train-seconds must be at most 3600")
-    if args.fixed_wrap_ubsan and (not args.family or "fixed-wrap" not in args.family):
-        parser.error("--fixed-wrap-ubsan requires --family fixed-wrap")
+    if args.fixed_wrap_ubsan and not {"fixed-wrap", "phi-fused"}.intersection(args.family or []):
+        parser.error("--fixed-wrap-ubsan requires --family fixed-wrap or --family phi-fused")
     try:
         run = MatrixRun(args)
         print(run.output, flush=True)

@@ -73,6 +73,9 @@ def cases(group, machine):
             'scalar-static': ('lab-scalar-static-o3', 'scalar'),
             'phi-hoist': ('lab-phi-hoist-o3', 'scalar'),
             'fixed-wrap': ('lab-fixed-wrap-o3', 'baseline'),
+            'phi-fused': ('lab-phi-fused-o3', 'baseline'),
+            'fixed-wrap-native-lto': ('lab-fixed-wrap-native-lto', 'baseline'),
+            'phi-fused-native-lto': ('lab-phi-fused-native-lto', 'baseline'),
             'combined': ('lab-candidate', 'avx2-combined'),
             'combined-static': ('lab-combined-static-o3', 'avx2-combined'),
             'combined-native-lto': ('lab-candidate-native-lto', 'avx2-combined'),
@@ -81,6 +84,9 @@ def cases(group, machine):
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
                 + [('scalar-o3-control', 'scalar-static'), ('scalar-o3-control', 'phi-hoist'),
+                   ('fixed-wrap', 'phi-fused'),
+                   ('fixed-wrap-native-lto', 'phi-fused-native-lto'),
+                   ('baseline-lto', 'phi-fused-native-lto'),
                    ('combined', 'combined-static'),
                    ('baseline-lto', 'combined-native-lto')])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},

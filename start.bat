@@ -15,7 +15,7 @@ if not exist "build\bin\lab-candidate.exe" goto prepare
 if not exist "build\validation.json" goto prepare
 if not exist "build\bin\lab-profile.exe" goto prepare
 if not exist "build\bin\lab-candidate-profile.exe" goto prepare
-%PY% -c "import json; import sys; sys.exit(json.load(open('build/validation.json')).get('version')!='0.2.0')"
+%PY% -c "import json; import sys; from presets import VERSION; sys.exit(json.load(open('build/validation.json')).get('version')!=VERSION)"
 if errorlevel 1 goto prepare
 goto run
 :prepare

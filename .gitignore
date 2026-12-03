@@ -6,3 +6,9 @@ __pycache__/
 build-pgo/
 pgo-data/
 results/micro/
+results/windows-amd-5950x/
+results/docker-linux-amd-5950x/
+results/aws-intel-8259cl/
+results/local/
+results/capacity/
+results/queues/

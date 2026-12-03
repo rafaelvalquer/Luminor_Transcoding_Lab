@@ -19,8 +19,8 @@ class PresetTests(unittest.TestCase):
   with patch('server.run_one',side_effect=lambda c,e,n,r,*args:seen.append((r,e))):server.execute_case(c,'test','suite','preset')
   self.assertEqual(seen,[(1,'baseline'),(1,'scalar'),(1,'avx2-pitch'),(2,'scalar'),(2,'avx2-pitch'),(2,'baseline'),(3,'avx2-pitch'),(3,'baseline'),(3,'scalar')])
  def test_cancel_and_continue(self):
-  c=server.validate({'engines':['baseline'],'calls':10});server.CANCEL.clear();tasks=[{'name':'A','run_id':'a','config':c},{'name':'B','run_id':'b','config':c}]
-  with patch.dict(server.STATE,{'suite':{'index':0},'tasks':[{'status':'pending'},{'status':'pending'}],'running':True,'log':[]},clear=False),patch('server.execute_case',side_effect=[RuntimeError('A fail'),None]):
+  c=server.validate({'engines':['baseline'],'calls':10});server.CANCEL.clear();tasks=[{'name':name,'run_id':name.lower(),'config':c,'status':'pending'} for name in ('A','B')]
+  with patch.dict(server.STATE,{'suite':{'id':'suite','index':0},'tasks':tasks,'running':True,'log':[]},clear=False),patch('server.checkpoint'),patch('server.execute_case',side_effect=[RuntimeError('A fail'),True]):
    server.execute_queue(tasks,'suite');self.assertEqual(server.STATE['tasks'][0]['status'],'error');self.assertEqual(server.STATE['tasks'][1]['status'],'done');self.assertFalse(server.STATE['running'])
   server.CANCEL.set()
   with patch('server.run_one') as r:server.execute_case(c,'t','s','p');r.assert_not_called()

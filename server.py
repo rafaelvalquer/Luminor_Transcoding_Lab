@@ -1,13 +1,17 @@
 """Local-only benchmark controller. Python 3.10+, standard library only."""
-import csv, datetime as dt, io, json, os, pathlib, platform, re, subprocess, sys, threading, time, uuid, webbrowser
+import csv, datetime as dt, hashlib, io, json, os, pathlib, platform, re, subprocess, sys, threading, time, uuid, webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from presets import VERSION,PRESETS,BY_ID,SUITES,CORE
 from export_results import csv_bytes,xlsx_bytes
 ROOT=pathlib.Path(__file__).resolve().parent; WEB=ROOT/'web'; RESULTS=ROOT/'results'; RESULTS.mkdir(exist_ok=True); DATA=ROOT/'datasets'; DATA.mkdir(exist_ok=True)
-BIN=ROOT/'build'/'bin'; SUFFIX='.exe' if os.name=='nt' else ''
+BUILD=pathlib.Path(os.environ.get('LUMINOR_BUILD_DIR',ROOT/'build')).resolve()
+BIN=BUILD/'bin'; SUFFIX='.exe' if os.name=='nt' else ''
+ENVIRONMENTS=('windows-amd-5950x','docker-linux-amd-5950x','aws-intel-8259cl','local')
+ENVIRONMENT=os.environ.get('LUMINOR_ENVIRONMENT','local')
+if ENVIRONMENT not in ENVIRONMENTS:raise ValueError('LUMINOR_ENVIRONMENT inválido')
 BACKENDS={'baseline':'lab-baseline',**{k:'lab-candidate' for k in CORE if k!='baseline'},**{'baseline-'+k:'lab-'+k for k in ('o2','native','novec','lto','pgo')}}
-LOCK=threading.RLock(); STATE={'running':False,'status':'Pronto','progress':{},'current':None,'results':[],'error':'','log':[],'suite':None,'tasks':[],'micro':[]}; ACTIVE=None; CANCEL=threading.Event()
+LOCK=threading.RLock(); STATE={'running':False,'status':'Pronto','progress':{},'current':None,'results':[],'error':'','log':[],'suite':None,'tasks':[],'micro':[],'pausing':False,'can_resume':False}; ACTIVE=None; CANCEL=threading.Event(); PAUSE=threading.Event()
 def binary(name): return BIN/(name+SUFFIX)
 def info():
     try: d=json.loads(subprocess.check_output([str(binary('lab-baseline')),'--info'],text=True,timeout=5))
@@ -16,7 +20,7 @@ def info():
     d['version']=VERSION;d['engines']=available_engines(d);d['profiles']=available_engines(d,True)
     return d
 def read_validation():
-    p=ROOT/'build'/'validation.json'
+    p=BUILD/'validation.json'
     try:return json.loads(p.read_text(encoding='utf-8'))
     except Exception:return {'status':'not_run'}
 def available_engines(i,profile=False):
@@ -48,6 +52,28 @@ def validate(raw):
         if v not in allowed:raise ValueError(f'{k} inválido')
         d[k]=v
     d['affinity']=bool(raw.get('affinity',False)); d['wav']=''
+    for key,allowed,default in (
+        ('pipeline',('full','channel','codec','g711','scheduler'),'full'),
+        ('timer',('native','sleep','hybrid'),'native'),
+        ('affinity_policy',('none','logical','physical','smt','p-cores','e-cores','numa','manual'),
+         'logical' if d['affinity'] else 'none'),
+    ):
+        value=raw.get(key,default)
+        if value not in allowed:raise ValueError(f'{key} inválido')
+        d[key]=value
+    d['affinity']=d['affinity_policy']!='none'
+    d['cpus']=raw.get('cpus','')
+    if not isinstance(d['cpus'],str) or len(d['cpus'])>1024 or not re.fullmatch(r'[0-9,:]*',d['cpus']):
+        raise ValueError('Lista de CPUs inválida')
+    if d['affinity_policy']=='manual' and not d['cpus']:raise ValueError('Informe as CPUs da afinidade manual')
+    for key,lo,hi,default in [('numa',-1,65535,-1),('scheduler_work',0,100000,0)]:
+        value=raw.get(key,default)
+        if type(value) is not int or not lo<=value<=hi:raise ValueError(f'{key} inválido')
+        d[key]=value
+    for key in ('telemetry','checksum'):
+        value=raw.get(key,True)
+        if type(value) is not bool:raise ValueError(f'{key} inválido')
+        d[key]=value
     if d['audio']=='wav':
         name=raw.get('wav','')
         if not isinstance(name,str) or pathlib.Path(name).name!=name or not name.lower().endswith('.wav') or not (DATA/name).is_file():raise ValueError('WAV não encontrado em datasets/')
@@ -56,24 +82,50 @@ def validate(raw):
     if not isinstance(engines,list) or not engines or len(engines)>len(BACKENDS) or any(x not in BACKENDS for x in engines):raise ValueError('Selecione engines válidas')
     d['engines']=list(dict.fromkeys(engines)); d['profile']=bool(raw.get('profile',False)); d['sweep']=bool(raw.get('sweep',False)); d['max_calls']=raw.get('max_calls',d['calls'])
     if not isinstance(d['max_calls'],int) or not d['calls']<=d['max_calls']<=20000:raise ValueError('Limite de chamadas inválido')
-    if d['sweep'] and (d['mode']!='realtime' or d['profile']):raise ValueError('Busca de capacidade exige tempo real sem profiling')
+    if d['sweep'] and (d['mode']!='realtime' or d['profile'] or d['pipeline']!='full' or not d['telemetry']):
+        raise ValueError('Busca de capacidade exige pipeline completo em tempo real com telemetria e sem profiling')
+    if d['pipeline'] in ('codec','g711'):
+        single={'baseline','scalar','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined'}
+        if d['mode']!='throughput' or d['profile'] or any(k not in single and not k.startswith('baseline-') for k in d['engines']):
+            raise ValueError('Controle de codec exige throughput, engines de canal único e execução sem profiling')
     if d['profile'] and any(k not in CORE for k in d['engines']):raise ValueError('Profiling disponível apenas nas engines principais')
     return d
 def append_log(s):
     with LOCK: STATE['log']=(STATE['log']+[str(s)[-1000:]])[-30:]
+def file_sha256(path):
+    digest=hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
+    return digest.hexdigest()
+
+def git_commit():
+    try:return subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True,stderr=subprocess.DEVNULL,timeout=2).strip()
+    except (OSError,subprocess.SubprocessError):return None
+
 def save_result(r):
-    path=RESULTS/(r['id']+'.json'); tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(r,ensure_ascii=False,indent=2),encoding='utf-8');tmp.replace(path)
+    write_json(RESULTS/ENVIRONMENT/(r['id']+'.json'),r)
 def history():
     records=[]
-    for p in sorted(RESULTS.glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True):
-        try:records.append(json.loads(p.read_text(encoding='utf-8')))
-        except Exception:pass
+    sources=[(p,'historical') for p in RESULTS.glob('*.json')]
+    sources.extend((p,env) for env in ENVIRONMENTS for p in (RESULTS/env).rglob('*.json'))
+    for p,environment in sources:
+        try:
+            record=json.loads(p.read_text(encoding='utf-8'))
+            if not isinstance(record,dict) or not {'id','run_id','engine','timestamp','config','metrics'}<=record.keys():continue
+            record.setdefault('environment',environment)
+            records.append(record)
+        except (OSError,ValueError):pass
+    records.sort(key=lambda r:r['timestamp'],reverse=True)
     return records
 def run_one(c,engine,calls,rep,run_id,suite_id,preset_name):
     global ACTIVE
     exe=binary('lab-profile' if c['profile'] and engine=='baseline' else 'lab-candidate-profile' if c['profile'] else BACKENDS[engine]);backend='baseline' if engine.startswith('baseline') else engine;args=[str(exe),'--backend',backend,'--calls',str(calls)]
     for k in ('workers','seconds','warmup','ptime','batch','seed','mode','law','traffic','audio','direction'):args+=['--'+k,str(c[k])]
-    args+=['--affinity','1' if c['affinity'] else '0']
+    args+=['--affinity',c['affinity_policy'],'--pipeline',c['pipeline'],'--timer',c['timer'],
+           '--telemetry',str(int(c['telemetry'])),'--checksum',str(int(c['checksum'])),
+           '--scheduler-work',str(c['scheduler_work'])]
+    if c['cpus']:args+=['--cpus',c['cpus']]
+    if c['numa']!=-1:args+=['--numa',str(c['numa'])]
     if c['wav']:args+=['--wav',str(DATA/c['wav'])]
     with LOCK:
         if CANCEL.is_set():return None
@@ -95,36 +147,130 @@ def run_one(c,engine,calls,rep,run_id,suite_id,preset_name):
         code=proc.wait(timeout=10)
         if CANCEL.is_set():return None
         if code!=0 or result is None:raise RuntimeError(f'{engine}: falha código {code}. Consulte o log.')
-        result.pop('type',None);r={'id':uuid.uuid4().hex,'run_id':run_id,'timestamp':dt.datetime.now(dt.timezone.utc).isoformat(),'version':VERSION,'suite_id':suite_id,'preset_name':preset_name,'engine':engine,'calls':calls,'repeat':rep,'clock_before':clock_before,'clock_after':clock_snapshot(),'config':{k:v for k,v in c.items() if k!='engines'},'machine':info(),'metrics':result}
+        result.pop('type',None);r={'id':uuid.uuid4().hex,'run_id':run_id,'timestamp':dt.datetime.now(dt.timezone.utc).isoformat(),'version':VERSION,'environment':ENVIRONMENT,'suite_id':suite_id,'preset_name':preset_name,'engine':engine,'calls':calls,'repeat':rep,'clock_before':clock_before,'clock_after':clock_snapshot(),'config':{k:v for k,v in c.items() if k!='engines'},'machine':info(),'metrics':result}
+        r['commit']=git_commit()
+        r['build_sha256']=file_sha256(exe)
+        if c['wav']:r['dataset_sha256']=file_sha256(DATA/c['wav'])
         # sustainable = measured deadlines and <85% worker budget; no external network claim
-        r['sustainable']=not c['profile'] and c['mode']=='realtime' and result['missing']==0 and result['late']==0 and result['cpu_percent_workers']<=85 and all(w['cpu_percent']<=85 and (not c['affinity'] or w.get('pinned')) for w in result['workers'])
+        r['sustainable']=not c['profile'] and c['mode']=='realtime' and c['pipeline']=='full' and result['missing']==0 and result['late']==0 and result['cpu_percent_workers']<=85 and all(w['cpu_percent']<=85 and (not c['affinity'] or w.get('pinned')) for w in result['workers'])
         save_result(r)
         with LOCK:STATE['results'].append(r)
         return r
     finally:
         with LOCK:ACTIVE=None
 
-def execute_case(c,run_id,suite_id,preset_name):
+def execute_case(c,run_id,suite_id,preset_name,previous=()):
+    if c['sweep']:
+        for engine in c['engines']:
+            if CANCEL.is_set() or PAUSE.is_set():return False
+            path=RESULTS/'capacity'/f'{run_id}-{engine}.json'
+            if path.is_file() and not json.loads(path.read_text(encoding='utf-8'))['cancelled']:continue
+            execute_capacity(c,engine,run_id,suite_id,preset_name)
+        return not CANCEL.is_set()
+    completed={(r['repeat'],r['engine']) for r in previous if r['run_id']==run_id}
     for rep in range(1,c['repeat']+1):
         # rotate order to reduce systematic thermal bias
         engines=c['engines'][((rep-1)%len(c['engines'])):]+c['engines'][:((rep-1)%len(c['engines']))]
         for engine in engines:
+            if CANCEL.is_set() or PAUSE.is_set():return False
+            if (rep,engine) in completed:continue
+            run_one(c,engine,c['calls'],rep,run_id,suite_id,preset_name)
+    return not CANCEL.is_set()
+
+def execute_capacity(c,engine,run_id,suite_id,preset_name):
+    from statistics import median
+
+    levels={}
+    longest={**c,'seconds':min(3600,max(30,2*c['seconds']))}
+    minimum=max(3,c['repeat'])
+    repetition=0
+    confirmed=None
+
+    def sample(load,config,count,stage):
+        nonlocal repetition
+        trials=[]
+        for _ in range(count):
             if CANCEL.is_set():break
-            if not c['sweep']:run_one(c,engine,c['calls'],rep,run_id,suite_id,preset_name);continue
-            low=0; high=None;n=c['calls']
-            while not CANCEL.is_set():
-                r=run_one(c,engine,n,rep,run_id,suite_id,preset_name)
-                if not r:break
-                if r['sustainable']:
-                    low=n
-                    if n>=c['max_calls']:break
-                else:high=n
-                if high is not None:
-                    if high-low<=max(1,low//20) or high<=c['workers'] and low==0:break
-                    n=max(c['workers'],(low+high)//2)
-                else:n=min(c['max_calls'],max(n+1,int(n*1.5)))
-            append_log(f'{engine}: maior carga aprovada nesta busca = {low} chamadas (não extrapolado)')
-def execute_queue(tasks,suite_id,include_micro=False):
+            repetition+=1
+            record=run_one(config,engine,load,repetition,run_id,suite_id,preset_name)
+            if not record:break
+            metrics=record['metrics']
+            trials.append({'id':record['id'],'approved':record['sustainable'],
+                           'late':metrics['late'],'missing':metrics['missing'],
+                           'p99_ms':metrics.get('p99_ms'),'cpu_percent_workers':metrics['cpu_percent_workers'],
+                           'max_worker_cpu':max(w['cpu_percent'] for w in metrics['workers'])})
+        return {'load':load,'stage':stage,'seconds':config['seconds'],'trials':trials}
+
+    def evaluate(load):
+        level=sample(load,c,minimum,'screen')
+        if 0<sum(t['approved'] for t in level['trials'])<len(level['trials']):
+            level['trials']+=sample(load,c,2,'inconsistent')['trials']
+        trials=level['trials']
+        level['status']=('approved' if all(t['approved'] for t in trials) else
+                         'inconsistent' if any(t['approved'] for t in trials) else 'failed') if trials else 'cancelled'
+        latency=[t['p99_ms'] for t in trials if t['p99_ms'] is not None]
+        level['median_p99_ms']=median(latency) if latency else None
+        level['failure_indicators']={name:sum(test(t) for t in trials) for name,test in (
+            ('deadline',lambda t:t['late']>0),('missing',lambda t:t['missing']>0),
+            ('cpu_budget',lambda t:max(t['cpu_percent_workers'],t['max_worker_cpu'])>85))}
+        levels[load]=level
+        return level['status']=='approved'
+
+    # Screen the range even when a level fails. Refine locally around the highest
+    # repeatable pass, then confirm that pass with longer independent runs.
+    low,candidate=0,c['calls']
+    while not CANCEL.is_set():
+        if evaluate(candidate):low=candidate
+        if candidate==c['max_calls']:break
+        candidate=min(c['max_calls'],max(candidate+1,int(candidate*1.5)))
+    if not low and c['workers'] not in levels and not CANCEL.is_set() and evaluate(c['workers']):
+        low=c['workers']
+    high=min((n for n in levels if n>low),default=c['max_calls'])
+    steps=0
+    while low and high-low>max(1,low//20) and not CANCEL.is_set() and steps<6:
+        mid=(low+high)//2
+        if evaluate(mid):low=mid
+        else:high=mid
+        steps+=1
+
+    confirmations=[]
+    for load in sorted((n for n,v in levels.items() if v['status']=='approved'),reverse=True):
+        if CANCEL.is_set():break
+        confirmation=sample(load,longest,3,'confirmation')
+        confirmations.append(confirmation)
+        if len(confirmation['trials'])==3 and all(t['approved'] for t in confirmation['trials']):
+            confirmed=load
+            break
+    result={'engine':engine,'run_id':run_id,'suite_id':suite_id,'method':'sampled_load_levels',
+            'confirmed_calls':confirmed,'cancelled':CANCEL.is_set(),
+            'uncertainty':'Limite confirmado entre as cargas amostradas. Ruído e cargas não testadas limitam a inferência.',
+            'levels':list(levels.values()),'confirmations':confirmations}
+    directory=RESULTS/'capacity'
+    directory.mkdir(exist_ok=True)
+    write_json(directory/f'{run_id}-{engine}.json',result)
+    append_log(f"{engine}: capacidade sustentável confirmada em {confirmed} chamadas" if confirmed
+               else f"{engine}: capacidade sustentável sem confirmação")
+def write_json(path,data):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary=path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
+    temporary.replace(path)
+
+def checkpoint():
+    path=RESULTS/'queues'/(STATE['suite']['id']+'.json')
+    write_json(path,{'version':VERSION,'environment':ENVIRONMENT,'suite':STATE['suite'],
+                     'tasks':STATE['tasks'],'status':STATE['status'],'log':STATE['log']})
+
+def saved_queue():
+    for path in sorted((RESULTS/'queues').glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True):
+        try:
+            data=json.loads(path.read_text(encoding='utf-8'))
+            if (data['version']==VERSION and data['environment']==ENVIRONMENT
+                and any(t['status']!='done' for t in data['tasks'])):return data
+        except (OSError,ValueError,KeyError):pass
+    return None
+
+def execute_queue(tasks,suite_id,include_micro=False,previous=()):
     global ACTIVE
     try:
         if include_micro and not CANCEL.is_set():
@@ -145,13 +291,17 @@ def execute_queue(tasks,suite_id,include_micro=False):
                     append_log('Microbenchmark LPC concluído')
             except Exception as e:append_log('Microbenchmark não executado: '+str(e))
         for index,task in enumerate(tasks):
-            if CANCEL.is_set():break
+            if CANCEL.is_set() or PAUSE.is_set():break
+            if task['status']=='done':continue
             with LOCK:
                 STATE['suite']['index']=index+1;STATE['tasks'][index]['status']='running'
+                checkpoint()
             append_log('Preset: '+task['name'])
             try:
-                execute_case(task['config'],task['run_id'],suite_id,task['name'])
-                with LOCK:STATE['tasks'][index]['status']='cancelled' if CANCEL.is_set() else 'done'
+                completed=execute_case(task['config'],task['run_id'],suite_id,task['name'],previous)
+                with LOCK:
+                    STATE['tasks'][index]['status']='done' if completed else 'pending'
+                    checkpoint()
             except Exception as e:
                 append_log(f"Falha em {task['name']}: {e}")
                 with LOCK:STATE['tasks'][index]['status']='error';STATE['tasks'][index]['error']=str(e)
@@ -159,11 +309,16 @@ def execute_queue(tasks,suite_id,include_micro=False):
             if CANCEL.is_set():
                 for t in STATE['tasks']:
                     if t['status']=='pending':t['status']='cancelled'
-            STATE['status']='Cancelado' if CANCEL.is_set() else 'Concluído com falhas' if any(t['status']=='error' for t in STATE['tasks']) else 'Concluído'
+            pending=any(t['status']!='done' for t in STATE['tasks'])
+            STATE['status']=('Cancelado' if CANCEL.is_set() else 'Pausado' if PAUSE.is_set() and pending else
+                             'Concluído com falhas' if any(t['status']=='error' for t in STATE['tasks']) else 'Concluído')
     except Exception as e:
         with LOCK:STATE['error']=str(e);STATE['status']='Erro'
     finally:
-        with LOCK:STATE['running']=False;STATE['current']=None
+        with LOCK:
+            STATE['running']=False;STATE['current']=None;STATE['pausing']=False
+            STATE['can_resume']=any(t['status']!='done' for t in STATE['tasks'])
+            checkpoint()
 
 def resolve_suite(raw,i):
     if not isinstance(raw,dict):raise ValueError('Suite inválida')
@@ -181,11 +336,18 @@ def resolve_suite(raw,i):
         c=validate(d);tasks.append({'name':p['name'],'preset_id':pid,'run_id':uuid.uuid4().hex,'config':c})
     if not tasks:raise ValueError('Nenhum preset executável nesta máquina. Verifique o setup.')
     return tasks,skipped
-def launch(tasks,skipped,include_micro=False):
+def launch(tasks,skipped,include_micro=False,saved=None):
     with LOCK:
         if STATE['running']:return False
-        sid=uuid.uuid4().hex;CANCEL.clear();STATE.update(running=True,status='Iniciando',current=None,progress={},results=[],error='',log=list(skipped),micro=[],suite={'id':sid,'index':0,'total':len(tasks)},tasks=[{'name':t['name'],'run_id':t['run_id'],'status':'pending','config':t['config']} for t in tasks])
-        threading.Thread(target=execute_queue,args=(tasks,sid,include_micro),daemon=True).start()
+        sid=saved['suite']['id'] if saved else uuid.uuid4().hex
+        previous=[r for r in history() if r.get('suite_id')==sid] if saved else []
+        queue=[{**t,'status':'done' if t.get('status')=='done' else 'pending'} for t in tasks]
+        CANCEL.clear();PAUSE.clear()
+        STATE.update(running=True,status='Iniciando',current=None,progress={},results=list(reversed(previous)),
+                     error='',log=list(skipped),micro=[],suite={'id':sid,'index':0,'total':len(tasks)},
+                     tasks=queue,pausing=False,can_resume=False)
+        checkpoint()
+        threading.Thread(target=execute_queue,args=(queue,sid,include_micro,previous),daemon=True).start()
     return True
 
 class Handler(BaseHTTPRequestHandler):
@@ -197,7 +359,9 @@ class Handler(BaseHTTPRequestHandler):
         p=urlparse(self.path).path
         if p=='/api/info':return self.reply(info())
         if p=='/api/state':
-            with LOCK:return self.reply(STATE)
+            with LOCK:
+                return self.reply({**STATE,'can_resume':not STATE['running'] and
+                                   (STATE['can_resume'] or saved_queue() is not None)})
         if p=='/api/history':return self.reply(history()[:500])
         if p=='/api/presets':return self.reply({'presets':PRESETS,'suites':SUITES})
         if p=='/api/datasets':return self.reply(sorted(x.name for x in DATA.glob('*.wav')))
@@ -241,6 +405,25 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     CANCEL.set()
                     if ACTIVE and ACTIVE.poll() is None:ACTIVE.terminate()
+                return self.reply({'ok':True})
+            if p=='/api/pause':
+                with LOCK:
+                    if not STATE['running']:return self.reply({'error':'Nenhuma execução ativa'},409)
+                    PAUSE.set()
+                    STATE['pausing']=True
+                return self.reply({'ok':True})
+            if p=='/api/resume':
+                with LOCK:
+                    if STATE['running']:return self.reply({'error':'Já existe uma execução'},409)
+                    saved=saved_queue()
+                    if saved is None:return self.reply({'error':'Nenhuma bateria pendente'},409)
+                    machine=info()
+                    for task in saved['tasks']:
+                        if task['status']=='done':continue
+                        config=validate(task['config'])
+                        if not machine['build_ready'] or set(config['engines'])-set(available_engines(machine,config['profile'])):
+                            raise ValueError('Recompile e valide as engines da bateria para retomar')
+                    launch(saved['tasks'],saved['log'],saved=saved)
                 return self.reply({'ok':True})
             return self.reply({'error':'Não encontrado'},404)
         except (ValueError,TypeError,KeyError) as e:return self.reply({'error':str(e)},400)

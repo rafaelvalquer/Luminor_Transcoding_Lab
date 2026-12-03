@@ -25,4 +25,4 @@ void lum_profile_reset(void){memset(&accum,0,sizeof accum);top=0;active=0;}
 void lum_profile_enable(int x){active=x;}
 void lum_profile_get(LumProfile *p){*p=accum;}
 void lum_enter(LumScope *s,int id){s->id=-1;s->parent=0;s->child=0;s->start=0;if(!active)return;s->id=id;s->parent=top;top=s;s->start=now_ns();}
-void lum_exit(LumScope *s){if(s->id<0)return;uint64_t t=now_ns()-s->start;accum.ns[s->id]+=t>s->child?t-s->child:0;accum.calls[s->id]++;top=(LumScope*)s->parent;if(top)top->child+=t;}
+void lum_exit(LumScope *s){if(s->id<0)return;uint64_t t=now_ns()-s->start;accum.ns[s->id]+=t>s->child?t-s->child:0;accum.inclusive_ns[s->id]+=t;accum.calls[s->id]++;top=(LumScope*)s->parent;if(top)top->child+=t;}

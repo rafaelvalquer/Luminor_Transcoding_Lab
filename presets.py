@@ -1,5 +1,5 @@
 """Versioned test presets. All values are editable in UI before execution."""
-VERSION='0.2.0'
+VERSION='0.3.0'
 BASE={'calls':200,'workers':1,'seconds':30,'warmup':5,'ptime':20,'batch':8,'seed':174,'repeat':3,'mode':'throughput','law':'pcma','traffic':'aligned','audio':'synthetic','direction':'encode','affinity':True,'sweep':False,'profile':False}
 CORE=['baseline','scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
 BATCH=['baseline','avx2-multi','avx2-multi-fast','avx2-combined-multi','avx2-auto']
@@ -22,6 +22,15 @@ PRESETS=[
  preset('silence','13 · Silêncio (VAD off)','Áudio zero; processamento continua ativo.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],audio='silence',direction='both'),
  *[preset(f'cores{n}',f'14 · Escala {n} workers',f'Throughput bidirecional com {n} workers.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],workers=n,calls=200*n,direction='both') for n in (1,2,4,8,16)],
  *[preset(f'capacity{n}',f'15 · Capacidade {n} workers','Busca progressiva até o limite configurado. Pode exigir muitas execuções.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],workers=n,calls=25*n,max_calls=1000*n,mode='realtime',traffic='staggered',direction='both',seconds=30,repeat=1,sweep=True) for n in (1,2,4,8)],
+ *[preset(f'integrity-{stage}',label,'Carga bidirecional sem checksum ou telemetria.', ['baseline','avx2-combined'],pipeline=stage,telemetry=False,checksum=False,direction='both',seconds=5,warmup=2)
+   for stage,label in (('codec','Codec puro'),('g711','Codec e G.711'),('channel','Codec e canais'),('full','Pipeline em memória'))],
+ preset('integrity-scheduler','Scheduler isolado','Gera chegadas e mede deadlines sem executar codecs.', ['baseline'],pipeline='scheduler',mode='realtime',direction='both',traffic='staggered',seconds=5,warmup=2),
+ *[preset('topology-'+policy,'Afinidade '+label,'Carga constante por worker.', ['baseline','avx2-combined'],calls=400,workers=2,affinity_policy=policy,direction='both',seconds=5,warmup=2)
+   for policy,label in (('none','livre'),('physical','física'),('smt','SMT'))],
 ]
 BY_ID={p['id']:p for p in PRESETS}
 SUITES=[{'id':'quick','name':'Triagem rápida','ids':['quick','profile-encode']}, {'id':'research','name':'Pesquisa completa (recomendado)','ids':['encoder','mc4','mc8','mc16','decode','both-throughput','rt100','rt200','rt-aligned','profile-encode','profile-both','compiler','pcmu','silence']},{'id':'multicore','name':'Escalabilidade multicore','ids':['cores1','cores2','cores4','cores8','cores16']},{'id':'capacity','name':'Capacidade sustentável','ids':['capacity1','capacity2','capacity4','capacity8']}]
+SUITES += [
+ {'id':'integrity','name':'Integridade das medições','ids':[p['id'] for p in PRESETS if p['id'].startswith('integrity-')]},
+ {'id':'topology','name':'Topologia e afinidade','ids':[p['id'] for p in PRESETS if p['id'].startswith('topology-')]},
+]

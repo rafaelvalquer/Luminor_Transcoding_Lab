@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -19,7 +20,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", "pulse-pairs-avx2")
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)
-PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "vl128", "vl256", "bw512"))
+PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
@@ -179,9 +180,9 @@ class MatrixRun:
             passed = data == ref
             result = {"passed": passed, "sha256": digest(data), "trace_frames": trace_counts(data),
                       "runner_sha256": runner_sha256}
-            for family in PITCH_PARALLEL_FAMILIES:
-                if kind.startswith(family + "-"):
-                    result["pitch_simd_executed"] = family.removeprefix("pitch-parallel-") in self.manifest["pitch_kernels"]
+            if kind.startswith("pitch-parallel-"):
+                variant = re.fullmatch(r"pitch-parallel-(.+?)-(?:o3|lto|native-lto|pgo-lto)", kind)
+                result["pitch_simd_executed"] = variant[1] in self.manifest["pitch_kernels"]
             if passed:
                 trace.unlink()
             else:
@@ -220,10 +221,10 @@ class MatrixRun:
                 reason = None
                 if family == "phi-hoist" and variant != "o3":
                     reason = "Phi ablation is O3 only"
-                elif family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto"):
+                elif family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto") and (family, variant) != ("fixed-wrap", "lto"):
                     reason = "Fixed-width ablations support O3 and Native+LTO"
-                elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "native-lto", "pgo-lto"):
-                    reason = "Pitch Candidate Parallel supports O3, Native+LTO and PGO+LTO"
+                elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "lto", "native-lto", "pgo-lto"):
+                    reason = "Pitch Candidate Parallel supports O3, LTO, Native+LTO and PGO+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
                 elif variant.endswith("lto") and support["ipo"] not in ("ON", "TRUE", "YES", "1"):

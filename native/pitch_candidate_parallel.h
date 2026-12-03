@@ -120,6 +120,61 @@ PITCH_SEARCH(pitch_search_bw512, "avx512f,avx512bw,avx512vl", _mm512, __m512i, 1
 #undef PITCH_STORE
 #undef PITCH_SEARCH
 
+__attribute__((target("avx2"), always_inline))
+static inline __m256i pitch_madd_pairs(const int16_t *p, int stride)
+{
+    if (stride == 1) {
+        const __m128i first = _mm_loadu_si128((const __m128i *)p);
+        const __m128i second = _mm_loadu_si128((const __m128i *)(p + 2));
+        return _mm256_set_m128i(_mm_unpackhi_epi16(first, second), _mm_unpacklo_epi16(first, second));
+    }
+    const __m256i first = _mm256_loadu_si256((const __m256i *)p);
+    const __m256i second = _mm256_loadu_si256((const __m256i *)(p + 2));
+    return _mm256_blend_epi16(first, _mm256_slli_epi32(second, 16), 0xaa);
+}
+
+__attribute__((target("avx2"), always_inline))
+static inline __m256i pitch_madd_block(const int16_t *p, const int32_t taps[20], int stride)
+{
+    __m256i a = _mm256_setzero_si256(), b = a;
+    for (int t = 0; t < 20; t += 2) {
+        a = _mm256_add_epi32(a, _mm256_madd_epi16(_mm256_set1_epi32(taps[t]),
+                                                  pitch_madd_pairs(p + 4 * t, stride)));
+        b = _mm256_add_epi32(b, _mm256_madd_epi16(_mm256_set1_epi32(taps[t + 1]),
+                                                  pitch_madd_pairs(p + 4 * t + 4, stride)));
+    }
+    return _mm256_add_epi32(a, b);
+}
+
+/* A lane adds two products of even time positions. VPMADDWD and VPADDD
+ * implement the same modulo-2^32 result even for four INT16_MIN operands. */
+__attribute__((target("avx2")))
+static int32_t pitch_search_avx2_madd(uint16_t *index, const int16_t *signal, int low, int high, int stride)
+{
+    int32_t taps[20];
+    for (int t = 0; t < 20; ++t) {
+        const uint32_t pair = (uint16_t)signal[4 * t] | ((uint32_t)(uint16_t)signal[4 * t + 2] << 16);
+        memcpy(&taps[t], &pair, sizeof(pair));
+    }
+    int32_t best = INT32_MIN;
+    int lag = low;
+    for (; lag + 7 * stride <= high;) {
+        const int16_t *delayed = signal - (lag + 7 * stride);
+        const __m256i correlations = stride == 1 ? pitch_madd_block(delayed, taps, 1) :
+                                                   pitch_madd_block(delayed, taps, 2);
+        int32_t values[8];
+        _mm256_storeu_si256((__m256i *)values, correlations);
+        for (int lane = 7; lane >= 0; --lane, lag += stride) {
+            if (values[lane] > best) { best = values[lane]; *index = (uint16_t)lag; }
+        }
+    }
+    for (; lag <= high; lag += stride) {
+        const int32_t value = pitch_scalar_correlation(signal, lag);
+        if (value > best) { best = value; *index = (uint16_t)lag; }
+    }
+    return best;
+}
+
 static inline int pitch_has_avx512(void)
 {
     return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&

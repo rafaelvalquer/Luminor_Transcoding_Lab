@@ -109,6 +109,7 @@ def cases(group, machine):
             'pitch-static-native-lto': ('lab-pitch-static-native-lto', 'avx2-pitch'),
             'phi-hoist': ('lab-phi-hoist-o3', 'scalar'),
             'fixed-wrap': ('lab-fixed-wrap-o3', 'baseline'),
+            'fixed-wrap-lto': ('lab-fixed-wrap-lto', 'baseline'),
             'phi-fused': ('lab-phi-fused-o3', 'baseline'),
             'fixed-wrap-native-lto': ('lab-fixed-wrap-native-lto', 'baseline'),
             'phi-fused-native-lto': ('lab-phi-fused-native-lto', 'baseline'),
@@ -118,8 +119,9 @@ def cases(group, machine):
         }
         pulse_cases = [f'{family}-native-lto' for family in PULSE_FAMILIES]
         pitch_lto = [f'{family}-native-lto' for family in PITCH_PARALLEL_FAMILIES]
+        pitch_portable = [f'{family}-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
-        pairs.update({case: (f'lab-{case}', 'baseline') for case in pulse_cases + pitch_lto + pitch_pgo})
+        pairs.update({case: (f'lab-{case}', 'baseline') for case in pulse_cases + pitch_lto + pitch_portable + pitch_pgo})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -135,6 +137,10 @@ def cases(group, machine):
                 + [('baseline-o3', f'baseline-{variant}') for variant in
                    ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
                 + [('baseline-native-lto', case) for case in pitch_lto]
+                + [(control, case) for control in ('baseline-lto-control', 'fixed-wrap-lto')
+                   for case in pitch_portable]
+                + [('baseline-lto-control', 'fixed-wrap-lto'),
+                   ('pitch-parallel-avx2-lto', 'pitch-parallel-avx2-madd-lto')]
                 + [('pulse-combined-native-lto', 'pulse-pairs-avx2-native-lto')]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
@@ -160,6 +166,7 @@ def main():
     parser.add_argument('--wav', type=lambda value: Path(value).resolve(),
                         help='PCM16 mono 8 kHz evaluation input')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
+    parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
@@ -241,6 +248,8 @@ def main():
                 if args.wav:
                     config.update(audio='wav', wav=str(args.wav))
                 config.update(available[name])
+                if args.direction:
+                    config['direction'] = args.direction
                 exe = config.pop('binary', 'lab-baseline')
                 command = [str(binary(exe))]
                 for key, value in config.items():

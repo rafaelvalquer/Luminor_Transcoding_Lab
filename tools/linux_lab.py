@@ -222,7 +222,12 @@ def run_matrix(args, source, output, cc, cxx, env):
                 raise ValueError("No validated builds match the paired compiler benchmark")
             for case in selected:
                 command.extend(["--case", case])
-            record(command, output / "matrix-benchmark.log", env=env)
+            if args.matrix_direction:
+                for direction in dict.fromkeys(args.matrix_direction):
+                    record([*command, "--direction", direction, "--output", str(output / direction)],
+                           output / f"matrix-benchmark-{direction}.log", env=env)
+            else:
+                record(command, output / "matrix-benchmark.log", env=env)
     finally:
         if work.is_dir():
             artifacts = output / "matrix"
@@ -431,6 +436,8 @@ def main():
     parser.add_argument("--train-seconds", type=int, default=3)
     parser.add_argument("--matrix-benchmark", type=int, default=0, metavar="REPEATS",
                         help="measure validated baseline configurations after compiling the matrix")
+    parser.add_argument("--matrix-direction", action="append", choices=("encode", "decode", "both"),
+                        help="run the matrix benchmark separately for each selected direction")
     parser.add_argument("--source-metadata", type=lambda value: Path(value).resolve())
     parser.add_argument("--training-wav", type=lambda value: Path(value).resolve())
     args = parser.parse_args()
@@ -438,6 +445,8 @@ def main():
         parser.error("--jobs must be positive")
     if args.matrix_benchmark and (not args.matrix or args.matrix_benchmark < 0):
         parser.error("--matrix-benchmark requires --matrix and a positive repetition count")
+    if args.matrix_direction and not args.matrix_benchmark:
+        parser.error("--matrix-direction requires --matrix-benchmark")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     discover(output / "environment-before.json")

@@ -28,10 +28,10 @@ int main(void)
     static const int ranges[][3] = {{20, 39, 1}, {40, 79, 1}, {80, 143, 2},
                                     {20, 20, 1}, {0, 143, 1}, {1, 143, 2}};
     int32_t (*const kernels[])(uint16_t *, const int16_t *, int, int, int) = {
-        pitch_search_avx2, pitch_search_vl128, pitch_search_vl256, pitch_search_bw512,
+        pitch_search_avx2, pitch_search_avx2_madd, pitch_search_vl128, pitch_search_vl256, pitch_search_bw512,
     };
-    const char *const names[] = {"avx2", "vl128", "vl256", "bw512"};
-    const int available[] = {!!__builtin_cpu_supports("avx2"), pitch_has_avx512(),
+    const char *const names[] = {"avx2", "avx2-madd", "vl128", "vl256", "bw512"};
+    const int available[] = {!!__builtin_cpu_supports("avx2"), !!__builtin_cpu_supports("avx2"), pitch_has_avx512(),
                              pitch_has_avx512(), pitch_has_avx512()};
     for (unsigned kernel = 0; kernel < sizeof(kernels) / sizeof(kernels[0]); ++kernel) {
         if (!available[kernel]) {

@@ -6,7 +6,7 @@
 
 ## 1. Existing V0.4 measurements
 
-The repository's [V04_RESULTS.md](../V04_RESULTS.md) records the following campaign results:
+The repository's [V04_RESULTS.md](V04_RESULTS.md) records the following campaign results:
 
 | Hardware / scenario | Result | Interpretation |
 |---|---:|---|
@@ -40,7 +40,7 @@ The timed AVX2 path includes excitation/LPC input transposition and output trans
 
 **Not measured:** full bcg729 decoder, complete transcoding, calls/worker, target Ryzen/Xeon performance, batch scheduling latency or deadline misses.
 
-See [EXP-067](../experiments/EXP-067-decoder-synthesis-soa-avx2.md) and the standalone [prototype source](../research/prototypes/decoder_synthesis_soa_avx2.c).
+See [EXP-067](experiments/EXP-067-decoder-synthesis-soa-avx2.md) and the standalone [prototype source](research/prototypes/decoder_synthesis_soa_avx2.c).
 
 ### Correction to preliminary triage
 

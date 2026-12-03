@@ -16,6 +16,8 @@ Para o ensaio de equivalência dos vetores oficiais Annex A no Docker, salve o Z
 
 O ensaio de processos sincronizados roda com `python tools/platform_lab.py docker --process-topology --topology-repeats 3`. Ele usa os pares SMT e L3 expostos ao contêiner e salva os dados em `output/process-topology-*/`. [EXP-049](../experiments/EXP-049.md)
 
+O ensaio de temporização sem codec roda com `python tools/platform_lab.py docker --scheduler --scheduler-repeats 3`. Ele compara cinco modos de espera com afinidade física e salva os dados em `output/docker-linux-amd-5950x/scheduler-*/`. No Windows, execute `python tools/measure_research.py scheduler --build-dir build --environment windows-amd-5950x --repeat 3` com `lab-baseline` compilado nesse diretório.
+
 ## AWS Intel Xeon
 
 ```powershell

@@ -54,6 +54,20 @@ def paired(left, right, seed):
 
 
 def cases(group, machine):
+    if group == 'scheduler':
+        configs = {}
+        contrasts = []
+        for ptime, traffic, workers, work in ((10, 'aligned', 1, 0), (20, 'staggered', 1, 0),
+                                              (20, 'staggered', 2, 200), (40, 'aligned', 2, 200)):
+            scenario = f'{ptime}ms-{traffic}-{workers}w-work{work}'
+            for timer in ('sleep', 'native', 'hybrid', 'adaptive', 'busy'):
+                name = f'{scenario}-{timer}'
+                configs[name] = {'pipeline': 'scheduler', 'mode': 'realtime', 'timer': timer,
+                                 'ptime': ptime, 'traffic': traffic, 'workers': workers,
+                                 'scheduler_work': work, 'checksum': False}
+                if timer != 'native':
+                    contrasts.append((f'{scenario}-native', name))
+        return configs, contrasts
     if group == 'integrity':
         configs = {stage: {'pipeline': stage, 'telemetry': False, 'checksum': False}
                    for stage in ('codec', 'g711', 'channel', 'full')}
@@ -109,7 +123,7 @@ def cases(group, machine):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=('topology', 'integrity', 'compiler'))
+    parser.add_argument('group', choices=('topology', 'integrity', 'compiler', 'scheduler'))
     parser.add_argument('--build-dir', type=Path, required=True)
     parser.add_argument('--environment', required=True,
                         choices=('windows-amd-5950x', 'docker-linux-amd-5950x', 'aws-intel-8259cl'))
@@ -121,6 +135,7 @@ def main():
                         help='PCM16 mono 8 kHz evaluation input')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--output', type=Path, default=Path('results'))
+    parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
     if args.repeat < 1 or not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 120:
         parser.error('Invalid repeat or duration')
@@ -146,10 +161,16 @@ def main():
     directory = args.output / args.environment / (args.group + '-' + run_id)
     directory.mkdir(parents=True)
     git = lambda *cmd: subprocess.check_output(['git', *cmd]).decode('utf-8').strip()
+    if args.source_metadata:
+        source = json.loads(args.source_metadata.read_text(encoding='utf-8'))
+        provenance = {'commit': source['git_head'], 'workspace_changes': source['git_status'],
+                      'snapshot_sha256': source['snapshot_sha256']}
+    else:
+        provenance = {'commit': git('rev-parse', 'HEAD'), 'workspace_changes': git('status', '--porcelain'),
+                      'patch_sha256': hashlib.sha256(subprocess.check_output(
+                          ['git', 'diff', 'HEAD'], stderr=subprocess.DEVNULL)).hexdigest()}
     manifest = {'group': args.group, 'seed': args.seed, 'environment': args.environment, 'machine': machine,
-                'commit': git('rev-parse', 'HEAD'), 'workspace_changes': git('status', '--porcelain'),
-                'patch_sha256': hashlib.sha256(subprocess.check_output(
-                    ['git', 'diff', 'HEAD'], stderr=subprocess.DEVNULL)).hexdigest(),
+                **provenance,
                 'skipped': sorted(configs.keys() - available.keys()),
                 'binaries': {exe: digest(binary(exe)) for exe in
                              sorted({v.get('binary', 'lab-baseline') for v in available.values()})}}
@@ -167,6 +188,9 @@ def main():
     rng.shuffle(order)
     records = {}
     counters = ('fps', 'cpu_us_per_frame', 'cpu_percent_workers', 'p99_ms', 'p999_ms', 'late', 'missing')
+    if args.group == 'scheduler':
+        counters = ('cpu_percent_workers', 'expected_packets', 'wake_p99_ms', 'queue_p99_ms',
+                    'service_p99_ms', 'p99_ms', 'p999_ms', 'max_ms', 'late', 'missing', 'timer_fallbacks')
     out_csv = directory / 'metrics.csv'
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
@@ -191,6 +215,8 @@ def main():
                 process.check_returncode()
                 events = [json.loads(line) for line in process.stdout.splitlines()]
                 metrics = next(event for event in events if event.pop('type', None) == 'result')
+                if args.group == 'scheduler' and not all(worker['pinned'] for worker in metrics['workers']):
+                    raise RuntimeError(f'{trial_id}: physical affinity could not be applied')
                 timestamp = datetime.now(timezone.utc).isoformat()
                 engine = name if args.group == 'compiler' else config['backend']
                 record = {'id': run_id + '-' + trial_id,
@@ -205,13 +231,24 @@ def main():
                 records.setdefault(name, []).append(metrics)
                 writer.writerow((name, rep, config['calls'], config['workers'], *(metrics[k] for k in counters)))
                 target.flush()
-                print(trial_id, metrics['fps'], metrics['cpu_us_per_frame'], flush=True)
+                if args.group == 'scheduler':
+                    print(trial_id, metrics['wake_p99_ms'], metrics['cpu_percent_workers'], flush=True)
+                else:
+                    print(trial_id, metrics['fps'], metrics['cpu_us_per_frame'], flush=True)
     summaries = {name: {metric: summarize([r[metric] for r in runs if r[metric] is not None])
                         for metric in counters if any(r[metric] is not None for r in runs)}
                  for name, runs in records.items()}
     comparisons = {}
     for left, right in contrasts:
         if left not in records or right not in records:
+            continue
+        if args.group == 'scheduler':
+            pairs = list(zip(records[left], records[right], strict=True))
+            comparisons[f'{left} / {right}'] = {
+                f'{key}_delta': summarize([b[key] - a[key] for a, b in pairs
+                                          if a[key] is not None and b[key] is not None])
+                for key in ('cpu_percent_workers', 'wake_p99_ms', 'p99_ms', 'late', 'missing')
+                if any(a[key] is not None and b[key] is not None for a, b in pairs)}
             continue
         comparison = paired([r['cpu_us_per_frame'] for r in records[left]],
                             [r['cpu_us_per_frame'] for r in records[right]], args.seed)

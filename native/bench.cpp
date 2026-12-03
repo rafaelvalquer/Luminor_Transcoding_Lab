@@ -53,24 +53,46 @@ static double cpu_seconds(){
  timespec t{};if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)!=0)throw std::runtime_error("Thread CPU clock unavailable");return t.tv_sec+t.tv_nsec*1e-9;
 #endif
 }
-static void wait_until(Clock::time_point due){
+// Return false when a native wait had to fall back to the standard library.
+static bool wait_until(Clock::time_point due){
+ if(due<=Clock::now())return true;
 #ifdef _WIN32
- struct Timer { HANDLE h; Timer():h(CreateWaitableTimerExW(nullptr,nullptr,0x00000002, TIMER_ALL_ACCESS)){} ~Timer(){if(h)CloseHandle(h);} }; static thread_local Timer timer;
- auto left=duration_cast<nanoseconds>(due-Clock::now()).count();if(left<=0)return;if(timer.h){LARGE_INTEGER t;t.QuadPart=-std::max<int64_t>(1,left/100);if(SetWaitableTimer(timer.h,&t,0,nullptr,nullptr,FALSE)){WaitForSingleObject(timer.h,INFINITE);return;}}
+ constexpr DWORD high_resolution=0x00000002;
+ struct Timer {
+  HANDLE h=CreateWaitableTimerExW(nullptr,nullptr,high_resolution,TIMER_MODIFY_STATE|SYNCHRONIZE);
+  ~Timer(){if(h)CloseHandle(h);}
+ };
+ static thread_local Timer timer;
+ const auto left=duration_cast<nanoseconds>(due-Clock::now()).count();
+ if(left<=0)return true;
+ if(timer.h){
+  LARGE_INTEGER interval;
+  interval.QuadPart=-((left+99)/100);
+  if(SetWaitableTimer(timer.h,&interval,0,nullptr,nullptr,FALSE)&&
+     WaitForSingleObject(timer.h,INFINITE)==WAIT_OBJECT_0)return true;
+ }
 #elif defined(__linux__)
+ const auto left=duration_cast<nanoseconds>(due-Clock::now());
+ if(left<=nanoseconds::zero())return true;
  timespec next{};
  if(clock_gettime(CLOCK_MONOTONIC,&next)==0){
-  const auto left=duration_cast<nanoseconds>(due-Clock::now());
-  if(left<=nanoseconds::zero())return;
   const auto wall=seconds(next.tv_sec)+nanoseconds(next.tv_nsec)+left;
   next.tv_sec=duration_cast<seconds>(wall).count();
   next.tv_nsec=(wall-seconds(next.tv_sec)).count();
   int result;
   do{result=clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&next,nullptr);}while(result==EINTR);
-  if(result==0)return;
+  if(result==0)return true;
  }
 #endif
  std::this_thread::sleep_until(due);
+ return false;
+}
+static void spin_until(Clock::time_point due){
+ while(Clock::now()<due){
+#if defined(__i386__) || defined(__x86_64__)
+  __builtin_ia32_pause();
+#endif
+ }
 }
 struct Config {
  int calls=100,workers=1,seconds=10,warmup=2,ptime=20,batch=8,seed=174,numa=-1,scheduler_work=0;
@@ -215,7 +237,7 @@ static double quantile(const Hist&h,uint64_t total,double q){if(!total)return 0;
 static double ms_between(Clock::time_point a,Clock::time_point b){return duration<double,std::milli>(b-a).count();}
 struct Stats {
  uint64_t enc=0,dec=0,packets=0,late=0,expected=0,batches=0,lanes=0,hash=0,wakes=0,
-          drain_packets=0;
+          drain_packets=0,timer_fallbacks=0;
  double cpu=0,max_ms=0;
  bool pinned=false;
  std::string selected_cpu;
@@ -307,18 +329,29 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  auto decode711=c.law=="pcma"?unalaw:unulaw;auto encode711=c.law=="pcma"?alaw:ulaw;
  luminor_set_flags(engine_flags(c.backend));lum_profile_reset();ready++;while(!go.load())std::this_thread::yield();
  const auto start=shared_start,measured=start+seconds(c.warmup),end=measured+seconds(c.seconds),drain=end+milliseconds(c.ptime);
- auto wait=[&](Clock::time_point due){
-  if(c.timer=="sleep")std::this_thread::sleep_until(due);
-  else if(c.timer=="hybrid"){
-   wait_until(due-microseconds(100));
-   while(Clock::now()<due){
-#if defined(__i386__) || defined(__x86_64__)
-    __builtin_ia32_pause();
-#endif
+ auto spin_window=microseconds(100);
+ auto wait=[&](Clock::time_point due,bool record){
+  if(c.timer=="sleep"){
+   std::this_thread::sleep_until(due);
+  }else if(c.timer=="busy"){
+   spin_until(due);
+  }else if(c.timer=="hybrid"||c.timer=="adaptive"){
+   const auto sleep_deadline=due-spin_window;
+   if(Clock::now()<sleep_deadline){
+    if(!wait_until(sleep_deadline)){
+     if(record)st.timer_fallbacks++;
+    }else if(c.timer=="adaptive"){
+     const auto overshoot=duration_cast<microseconds>(Clock::now()-sleep_deadline);
+     const auto target=std::clamp(overshoot+microseconds(20),microseconds(20),microseconds(250));
+     spin_window=(spin_window*3+target)/4;
+    }
    }
-  }else wait_until(due);
+   spin_until(due);
+  }else if(!wait_until(due)&&record){
+   st.timer_fallbacks++;
+  }
  };
- wait(start);
+ wait_until(start);
  bool counting=false;double cpu0=0;uint64_t tick=0;
  auto begin_measure=[&](){if(!counting){counting=true;cpu0=cpu_seconds();}};
  if(!c.warmup)begin_measure();
@@ -333,8 +366,8 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
 #ifdef LAB_PROFILE
     lum_profile_enable(scheduled_measure);
 #endif
-    if(scheduled_measure&&!counting){wait(measured);begin_measure();}
-    {LUM_SCOPE(P_SCHED_WAIT);wait(due);}
+    if(scheduled_measure&&!counting){wait_until(measured);begin_measure();}
+    {LUM_SCOPE(P_SCHED_WAIT);wait(due,scheduled_measure);}
     if(scheduled_measure&&c.telemetry){double wake=std::max(0.0,ms_between(due,Clock::now()));st.wake_hist[hist_bin(wake)]++;st.wakes++;}
    }
    for(size_t off=0;off<bucket.size();off+=bs){
@@ -456,7 +489,7 @@ static Config parse(int argc,char**argv){
     c.channel_stride<1||c.channel_stride>64||c.sync_start_ns<0||
     (c.pipeline!="full"&&c.pipeline!="channel"&&c.pipeline!="codec"&&
      c.pipeline!="g711"&&c.pipeline!="scheduler")||
-    (c.timer!="native"&&c.timer!="sleep"&&c.timer!="hybrid"))
+    (c.timer!="native"&&c.timer!="sleep"&&c.timer!="hybrid"&&c.timer!="adaptive"&&c.timer!="busy"))
   throw std::runtime_error("Invalid configuration");
  if(c.pipeline=="codec"||c.pipeline=="g711"){
   if(c.mode!="throughput"||lpc_mode(c.backend)!=0)
@@ -474,6 +507,7 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   s.enc+=x.enc;s.dec+=x.dec;s.packets+=x.packets;s.late+=x.late;s.expected+=x.expected;
   s.batches+=x.batches;s.lanes+=x.lanes;s.cpu+=x.cpu;s.hash^=x.hash;
   s.drain_packets+=x.drain_packets;s.max_ms=std::max(s.max_ms,x.max_ms);s.wakes+=x.wakes;
+  s.timer_fallbacks+=x.timer_fallbacks;
   s.last_completion=std::max(s.last_completion,x.last_completion);
   for(size_t i=0;i<s.hist.size();i++){
    s.hist[i]+=x.hist[i];s.queue_hist[i]+=x.queue_hist[i];
@@ -498,6 +532,7 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"encodes\":"<<(scheduler?0:s.enc)<<",\"decodes\":"<<(scheduler?0:s.dec)
   <<",\"frames\":"<<(scheduler?0:frames)<<",\"simulated_frames\":"<<(scheduler?frames:0)
   <<",\"scheduler_work\":"<<c.scheduler_work
+  <<",\"timer\":\""<<c.timer<<"\",\"timer_fallbacks\":"<<s.timer_fallbacks
   <<",\"packets\":"<<s.packets<<",\"expected_packets\":"<<s.expected
   <<",\"late\":"<<s.late<<",\"missing\":"<<missing<<",\"missing_frames\":"<<missing*(c.ptime/10)
   <<",\"drain_packets\":"<<s.drain_packets<<",\"cpu_seconds\":"<<s.cpu

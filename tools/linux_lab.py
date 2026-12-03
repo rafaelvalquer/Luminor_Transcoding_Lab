@@ -230,11 +230,11 @@ def run(args, output):
             raise ValueError("Annex A screening requires one variant, o3 or native-lto")
         annex_variant = variants[0]
         targets = ["itu-annex-a-baseline", *(f"itu-annex-a-{family}-{annex_variant}" for family in families)]
-    elif args.process_topology:
+    elif args.process_topology or args.scheduler:
         targets = ["lab-baseline"]
     else:
         targets = args.targets or list(VALIDATION_TARGETS)
-    if not (args.itu_archive or args.process_topology or args.skip_validation
+    if not (args.itu_archive or args.process_topology or args.scheduler or args.skip_validation
             or set(VALIDATION_TARGETS) <= set(targets)):
         raise ValueError("validation requires the default build targets in --targets")
     plan = validate_plan(args.plan, set(targets)) if args.plan else []
@@ -265,6 +265,14 @@ def run(args, output):
            output / "build.log", env=env)
 
     binaries = {name: build / "bin" / name for name in targets}
+    if args.scheduler:
+        command = ["python3", "tools/measure_research.py", "scheduler", "--build-dir", str(build),
+                   "--environment", args.environment, "--output", str(output),
+                   "--repeat", str(args.scheduler_repeats)]
+        if args.source_metadata:
+            command.extend(["--source-metadata", str(args.source_metadata)])
+        record(command, output / "scheduler.log", env=env)
+        return
     if args.process_topology:
         command = ["python3", "tools/measure_process_topology.py", str(binaries["lab-baseline"]),
                    "--output", str(output), "--repeat", str(args.topology_repeats)]
@@ -366,7 +374,9 @@ def main():
     plan.add_argument("--matrix", action="store_true")
     plan.add_argument("--itu-archive", type=Path)
     plan.add_argument("--process-topology", action="store_true")
+    plan.add_argument("--scheduler", action="store_true")
     parser.add_argument("--topology-repeats", type=int, default=3)
+    parser.add_argument("--scheduler-repeats", type=int, default=3)
     parser.add_argument("--family", action="append", default=[])
     parser.add_argument("--variant", action="append", default=[])
     parser.add_argument("--train-seconds", type=int, default=3)

@@ -28,6 +28,14 @@ def main(binary):
         assert scheduler['simulated_frames'] == scheduler['packets'] * (ptime // 10), scheduler
         assert scheduler['drain_packets'] <= scheduler['packets'], scheduler
         assert scheduler['encodes'] == scheduler['decodes'] == scheduler['fps'] == 0, scheduler
+        assert scheduler['timer'] == 'native' and 0 <= scheduler['timer_fallbacks'] <= expected, scheduler
+    for timer in ('adaptive', 'busy'):
+        result = run(binary, pipeline='scheduler', timer=timer, scheduler_work=200, telemetry=1)
+        assert result['timer'] == timer and result['wake_p99_ms'] is not None, result
+        assert result['expected_packets'] == result['packets'] + result['missing'] == 200, result
+        assert result['encodes'] == result['decodes'] == 0, result
+        if timer == 'busy':
+            assert result['timer_fallbacks'] == 0, result
     control = run(binary, pipeline='codec', mode='throughput', direction='decode', law='pcmu')
     pipeline = run(binary, mode='throughput', law='pcmu', ptime=30)
     assert control['frames'] == control['decodes'] > 0 and not control['packets'], control

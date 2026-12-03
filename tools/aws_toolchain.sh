@@ -18,12 +18,18 @@ for package in ./*.deb; do
 done
 
 private_usr="$toolchain/root/usr"
+# GCC's C++ driver is relocated, while the matching linker plugin and LTO
+# wrapper are already installed with the system GCC package.
+linker_plugin=$(gcc -print-file-name=liblto_plugin.so)
+test -f "$linker_plugin"
+gcc_support=$(dirname "$linker_plugin")
 cat >"$toolchain/bin/g++" <<EOF
 #!/usr/bin/env bash
 exec "$private_usr/bin/x86_64-linux-gnu-g++-14" \
     -isystem "$private_usr/include/c++/14" \
     -isystem "$private_usr/include/x86_64-linux-gnu/c++/14" \
     -isystem "$private_usr/include/c++/14/backward" \
+    -B"$gcc_support/" \
     -L"$private_usr/lib/gcc/x86_64-linux-gnu/14" "\$@"
 EOF
 cat >"$toolchain/bin/cmake" <<EOF

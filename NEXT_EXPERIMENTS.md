@@ -7,6 +7,6 @@
 | Escolha de build | Validação byte a byte e caracterização de código gerado | Repetir Native, LTO e PGO com corpus de treino e avaliação distintos e confirmar o intervalo pareado de CPU por quadro no Intel |
 | Busca algébrica | A soma parcial Phi depende de dois pulsos já selecionados e pode ser reutilizada | Comparar o controle escalar e a variante de hoisting em codec completo, AB/BA, com ao menos dez repetições se a triagem indicar ganho |
 | AVX-512 e SoA persistente | A VM expõe AVX-512F/BW/VL. O ganho de integração permanece desconhecido | Medir hotspots no Intel, escolher uma primitiva com prova de precisão e comparar escalar, AVX2, AVX-512VL e 512 bits sob as mesmas condições |
-| Qualidade | Equivalência ao bcg729 nos vetores do laboratório | Executar vetores oficiais ITU-T, áudio real licenciado e testes prolongados de estados. Avaliar qualidade perceptual em uma trilha separada |
+| Qualidade | Equivalência ao bcg729 nos vetores do laboratório. UBSan identificou overflow com sinal e deslocamento de valor negativo no upstream | Definir a aritmética equivalente em uma variante isolada e repetir UBSan e comparação integral. Executar vetores oficiais ITU-T, áudio real licenciado e testes prolongados de estados |
 
 A promoção requer comparação com B0 e B1 no Intel/Linux. A sincronização remota, a janela para saturação e a disponibilidade de profiling na VM são dependências dessa etapa.

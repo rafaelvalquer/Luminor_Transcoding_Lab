@@ -10,4 +10,8 @@ O verificador da matriz usa dois executáveis e compara todos os bytes de saída
 | Docker Debian 13 · GCC | CTest, G.711, 12 backends e um ensaio bidirecional de uma chamada |
 | Docker Debian 13 · Clang | Baseline O3 e Combined Static O3 comparados byte a byte em 21.504 quadros |
 
+### Sanitizers no Docker
+
+A build Debug com Clang 19.1.7, AddressSanitizer e UndefinedBehaviorSanitizer completou seis testes CTest, dez testes Python e a verificação diferencial. O UBSan registrou overflow de inteiros com sinal na busca adaptativa e na quantização LSP, além de deslocamento à esquerda de valor negativo na quantização de ganho. Os quatro pontos do upstream também apareceram nas árvores candidatas e instrumentadas. A execução usou o modo de recuperação do UBSan e preservou o baseline upstream para comparação. A equivalência obtida no corpus e o status dos testes deixam em aberto a correção numérica desses caminhos. [Diagnósticos do UBSan](results/docker-linux-amd-5950x/run-20261203T025444Z-89cd38ed/output/verify.log)
+
 As comparações demonstram equivalência ao bcg729 nas sequências executadas. Os estados internos são exercitados por sequências e lotes independentes. A conformidade oficial exige vetores ITU-T, e a avaliação de voz exige amostras representativas licenciadas, validação de interoperabilidade e, para hipóteses que alterem bitstream, avaliação perceptual e de não inferioridade. Essas etapas continuam pendentes. [G.729 e material suplementar](https://www.itu.int/ITU-T/recommendations/rec.aspx?rec=11675) · [Revisão de dados e estudos](SCIENTIFIC_LITERATURE_REVIEW.md)

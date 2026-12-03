@@ -132,10 +132,14 @@ def aws_run(args, archive, lab_args):
     command([*ssh, f'umask 077; cat > "{stage_dir}/source.json"'],
             input=json.dumps(limited_metadata).encode("utf-8"), check=True)
     launch = ["python3", "tools/linux_lab.py", "../output", *lab_args,
-              "--jobs", "1", "--source-metadata", "../source.json", "--screening"]
+              "--jobs", "1", "--source-metadata", "../source.json"]
+    limits = []
+    if not args.aws_full_cpu:
+        limits = ["-p", "CPUQuota=25%"]
+        launch.append("--screening")
     if args.provision:
         launch.append("--toolchain")
-    launch = ["systemd-run", "--user", "--scope", "--quiet", "-p", "CPUQuota=25%", "nice", "-n", "15", *launch]
+    launch = ["systemd-run", "--user", "--scope", "--quiet", *limits, "nice", "-n", "15", *launch]
     try:
         command([*ssh, f'cd "{stage_dir}/source" && exec {shlex.join(launch)}'], check=True)
     finally:
@@ -154,6 +158,7 @@ def main():
     parser.add_argument("--base-image", default="debian:13-slim")
     parser.add_argument("--rebuild-image", action="store_true")
     parser.add_argument("--provision", action="store_true")
+    parser.add_argument("--aws-full-cpu", action="store_true", help="omit the lab CPU quota during an authorized window")
     parser.add_argument("--dataset", type=lambda value: Path(value).resolve())
     parser.add_argument("--training-dataset", type=lambda value: Path(value).resolve())
     profile = parser.add_mutually_exclusive_group()
@@ -163,6 +168,8 @@ def main():
     args, lab_args = parser.parse_known_args()
     if args.environment == "docker" and args.provision:
         parser.error("--provision applies to AWS only")
+    if args.aws_full_cpu and (args.environment != "aws" or args.discover):
+        parser.error("--aws-full-cpu applies to AWS execution only")
     if args.discover:
         lab_args.append("--discover")
     if args.plan:
@@ -187,7 +194,7 @@ def main():
         parser.error("--dataset and --training-dataset must use independent inputs")
     metadata.update({"environment": environment, "run_id": run_id, "linux_args": lab_args,
                      "ssh_host": args.host if args.environment == "aws" else None,
-                     "cpu_quota": "25% of one CPU" if args.environment == "aws" and not args.discover else None})
+                     "cpu_quota": "25% of one CPU" if args.environment == "aws" and not args.aws_full_cpu else None})
     (output / "source.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     if args.environment == "aws":
         aws_run(args, archive, lab_args)

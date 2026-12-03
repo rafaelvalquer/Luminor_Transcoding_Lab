@@ -13,7 +13,7 @@ SEARCH_DISPATCH = '''#include "luminor_runtime.h"
 #endif
 '''
 
-def hoist_fixed_track_energy(source):
+def hoist_fixed_track_energy(source, row_access=False):
     m0_loop = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) {'
     source = replace(source, m0_loop, '''#ifdef LUM_PHI_HOIST
 \t\t\t/* m1 contributions from m2 and m3 stay fixed throughout the m0 search. */
@@ -31,10 +31,15 @@ def hoist_fixed_track_energy(source):
 ''' + m1_loop)
     energy = '\t\t\t\t\tword32_t energyM2M3M0M1 = ADD32(energyM2M3M0, ADD32(Phi[j][i], ADD32(Phi[j][j], ADD32(Phi[j][m2], Phi[j][m3]))));'
     source_line = next(line for line in source.splitlines() if line.startswith(energy))
-    return replace(source, source_line, '''#ifdef LUM_PHI_HOIST
+    result = replace(source, source_line, '''#ifdef LUM_PHI_HOIST
 \t\t\t\t\tword32_t energyM2M3M0M1 = ADD32(energyM2M3M0, ADD32(Phi[j][i], *m1Energy++));
 #else
 ''' + source_line.rstrip() + '\n#endif')
+    if row_access:
+        result = replace(result, 'energyM1Base[m1EnergyIndex++] = ADD32(Phi[j][j], ADD32(Phi[j][m2], Phi[j][m3]));',
+                         'energyM1Base[m1EnergyIndex++] = ADD32(Phi[j][j], ADD32(Phi[m2][j], Phi[m3][j]));')
+        result = replace(result, 'ADD32(Phi[j][i], *m1Energy++)', 'ADD32(Phi[i][j], *m1Energy++)')
+    return result
 
 def patch(base,candidate):
     if candidate.exists(): shutil.rmtree(candidate)
@@ -150,6 +155,32 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
     end = matrix.rindex('\treturn;')
     return matrix[:end] + '#endif\n' + matrix[end:] + diagonal_comment + remainder
 
+def add_pulse_top_two(source):
+    source = replace(source, '#include "fixedCodebookSearch.h"', '''#include "fixedCodebookSearch.h"
+#ifdef LUM_PULSE_TOP_TWO
+#include "pulse_top2.h"
+_Static_assert(L_SUBFRAME == LUM_PULSE_TRACKS * LUM_PULSES_PER_TRACK, "Pulse tracks must fit the subframe");
+#endif''')
+    search_start = '\tfor (m3Base=3; m3Base<5; m3Base++) {'
+    source = replace(source, search_start, '''#ifdef LUM_PULSE_TOP_TWO
+\tLumPulsePair track_peaks[3];
+\tfor (int track=2; track<=4; ++track)
+\t\ttrack_peaks[track-2] = lum_pulse_top_two(correlationSignal, track);
+#endif
+''' + search_start)
+    first = next(line for line in source.splitlines() if line.lstrip().startswith('int firstM2 ='))
+    source = replace(source, first, '#ifndef LUM_PULSE_TOP_TWO\n' + first + '\n#endif')
+    original_start = '\t\t\t\tword16_t correlationM2 = -1;'
+    original_end = next(line for line in source.splitlines() if 'firstM2 = currentM2;' in line)
+    source = replace(source, original_start, '''#ifdef LUM_PULSE_TOP_TWO
+\t\t\t\tconst LumPulse peak = track_peaks[mSwitch[mIndex][0]-2].candidates[i];
+\t\t\t\tconst word16_t correlationM2 = peak.correlation;
+\t\t\t\tconst int currentM2 = peak.index;
+\t\t\t\tword32_t energyM2;
+#else
+''' + original_start)
+    return replace(source, original_end, original_end + '\n#endif')
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
@@ -205,7 +236,9 @@ def make_fixed_wrap(base, tree):
                              '#include "basicOperationsMacros.h"\n#include "fixed_wrap.h"')
         path.write_text(source, encoding='utf-8')
     path = tree / 'src' / 'fixedCodebookSearch.c'
-    path.write_text(add_fused_phi(path.read_text(encoding='utf-8')), encoding='utf-8')
+    source = add_fused_phi(path.read_text(encoding='utf-8'))
+    source = add_pulse_top_two(source)
+    path.write_text(hoist_fixed_track_energy(source, row_access=True), encoding='utf-8')
 
 def main():
     V.mkdir(exist_ok=True); base=V/'bcg729-baseline'; candidate=V/'bcg729-candidate'; archive=V/'bcg729.zip'

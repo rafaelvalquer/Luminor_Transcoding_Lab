@@ -13,6 +13,10 @@ import subprocess
 import sys
 from uuid import uuid4
 
+if __package__:
+    from .compiler_matrix import FIXED_WRAP_FAMILIES
+else:
+    from compiler_matrix import FIXED_WRAP_FAMILIES
 
 VALIDATION_TARGETS = (
     "lab-baseline", "lab-candidate", "lab-profile", "lab-candidate-profile",
@@ -186,8 +190,8 @@ def run_matrix(args, source, output, cc, cxx, env):
     if args.training_wav:
         flags.extend(["--training-wav", str(args.training_wav)])
     if args.sanitizers:
-        if not args.family or set(args.family) - {"fixed-wrap", "phi-fused"}:
-            raise ValueError("--matrix --sanitizers requires --family fixed-wrap or --family phi-fused")
+        if not args.family or set(args.family) - set(FIXED_WRAP_FAMILIES):
+            raise ValueError("--matrix --sanitizers requires fixed-wrap-derived families")
         flags.append("--fixed-wrap-ubsan")
     try:
         record(["python3", "tools/compiler_matrix.py", *flags], output / "compiler-matrix.log", env=env)
@@ -218,7 +222,14 @@ def run(args, output):
         discover(output / "environment-toolchain.json")
 
     if args.itu_archive:
-        targets = ["itu-annex-a-baseline", "itu-annex-a-fixed-wrap-o3", "itu-annex-a-phi-fused-o3"]
+        families = tuple(dict.fromkeys(["fixed-wrap", *(args.family or ["phi-fused"])]))
+        if set(families) - set(FIXED_WRAP_FAMILIES):
+            raise ValueError("Annex A screening requires fixed-wrap-derived families")
+        variants = args.variant or ["o3"]
+        if len(variants) != 1 or variants[0] not in ("o3", "native-lto"):
+            raise ValueError("Annex A screening requires one variant, o3 or native-lto")
+        annex_variant = variants[0]
+        targets = ["itu-annex-a-baseline", *(f"itu-annex-a-{family}-{annex_variant}" for family in families)]
     elif args.process_topology:
         targets = ["lab-baseline"]
     else:
@@ -262,11 +273,12 @@ def run(args, output):
         record(command, output / "process-topology.log", env=env)
         return
     if args.itu_archive:
-        record(["python3", "tools/itu_annex_a.py", str(args.itu_archive),
-                "--engine", f"baseline={binaries[targets[0]]}",
-                "--engine", f"fixed-wrap={binaries[targets[1]]}",
-                "--engine", f"phi-fused={binaries[targets[2]]}",
-                "--report", str(output / "itu-annex-a.json")], output / "itu-annex-a.log", env=env)
+        command = ["python3", "tools/itu_annex_a.py", str(args.itu_archive),
+                   "--report", str(output / "itu-annex-a.json")]
+        for target, binary in binaries.items():
+            name = target.removeprefix("itu-annex-a-").removesuffix(f"-{annex_variant}")
+            command.extend(["--engine", f"{name}={binary}"])
+        record(command, output / "itu-annex-a.log", env=env)
         return
     if not args.skip_validation:
         record(["ctest", "--test-dir", str(build), "--output-on-failure"], output / "ctest.log", env=env)

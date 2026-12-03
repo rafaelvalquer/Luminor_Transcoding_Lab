@@ -11,6 +11,10 @@ import statistics as stats
 import subprocess
 import uuid
 
+if __package__:
+    from .compiler_matrix import PULSE_FAMILIES
+else:
+    from compiler_matrix import PULSE_FAMILIES
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -80,6 +84,8 @@ def cases(group, machine):
             'combined-static': ('lab-combined-static-o3', 'avx2-combined'),
             'combined-native-lto': ('lab-candidate-native-lto', 'avx2-combined'),
         }
+        pulse_cases = [f'{family}-native-lto' for family in PULSE_FAMILIES]
+        pairs.update({case: (f'lab-{case}', 'baseline') for case in pulse_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -88,7 +94,9 @@ def cases(group, machine):
                    ('fixed-wrap-native-lto', 'phi-fused-native-lto'),
                    ('baseline-lto', 'phi-fused-native-lto'),
                    ('combined', 'combined-static'),
-                   ('baseline-lto', 'combined-native-lto')])
+                   ('baseline-lto', 'combined-native-lto')]
+                + [(control, case) for control in ('baseline-lto', 'fixed-wrap-native-lto')
+                   for case in pulse_cases])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
                'smt-fixed-total': {'calls': 200, 'workers': 2, 'affinity': 'smt'},
@@ -109,11 +117,15 @@ def main():
     parser.add_argument('--seconds', type=int, default=3)
     parser.add_argument('--warmup', type=int, default=1)
     parser.add_argument('--seed', type=int, default=174)
+    parser.add_argument('--wav', type=lambda value: Path(value).resolve(),
+                        help='PCM16 mono 8 kHz evaluation input')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--output', type=Path, default=Path('results'))
     args = parser.parse_args()
     if args.repeat < 1 or not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 120:
         parser.error('Invalid repeat or duration')
+    if args.wav and not args.wav.is_file():
+        parser.error(f'WAV not found: {args.wav}')
     bin_dir = (args.build_dir / 'bin').resolve()
     suffix = '.exe' if os.name == 'nt' else ''
 
@@ -141,6 +153,8 @@ def main():
                 'skipped': sorted(configs.keys() - available.keys()),
                 'binaries': {exe: digest(binary(exe)) for exe in
                              sorted({v.get('binary', 'lab-baseline') for v in available.values()})}}
+    if args.wav:
+        manifest['dataset'] = {'path': str(args.wav), 'sha256': digest(args.wav)}
     cache = args.build_dir / 'CMakeCache.txt'
     if cache.is_file():
         manifest['cmake'] = {line.split('=', 1)[0]: line.split('=', 1)[1]
@@ -163,6 +177,8 @@ def main():
                           'warmup': args.warmup, 'direction': 'both', 'mode': 'throughput', 'law': 'pcma',
                           'traffic': 'staggered', 'audio': 'synthetic', 'ptime': 20, 'batch': 8,
                           'seed': args.seed, 'affinity': 'physical'}
+                if args.wav:
+                    config.update(audio='wav', wav=str(args.wav))
                 config.update(available[name])
                 exe = config.pop('binary', 'lab-baseline')
                 command = [str(binary(exe))]
@@ -183,6 +199,8 @@ def main():
                           'suite_id': run_id, 'engine': engine, 'preset_name': name,
                           'calls': config['calls'], 'repeat': rep, 'config': config, 'machine': machine,
                           'metrics': metrics, 'commit': manifest['commit'], 'build_sha256': manifest['binaries'][exe]}
+                if args.wav:
+                    record['dataset_sha256'] = manifest['dataset']['sha256']
                 (directory / (trial_id + '.json')).write_text(json.dumps(record, indent=2), encoding='utf-8')
                 records.setdefault(name, []).append(metrics)
                 writer.writerow((name, rep, config['calls'], config['workers'], *(metrics[k] for k in counters)))

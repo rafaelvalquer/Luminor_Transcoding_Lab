@@ -17,6 +17,8 @@ import wave
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined")
+FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
     "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto"),
@@ -24,8 +26,7 @@ FAMILIES = {
     "pitch-static": ("avx2-pitch",),
     "combined-static": ("avx2-combined",),
     "phi-hoist": ("scalar",),
-    "fixed-wrap": ("baseline",),
-    "phi-fused": ("baseline",),
+    **{family: ("baseline",) for family in FIXED_WRAP_FAMILIES},
 }
 VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -166,6 +167,8 @@ class MatrixRun:
             self.run("selftest-phi-fused", self.executable(f"lab-{kind}"), "--selftest")
         if kind in {"fixed-wrap-native-lto", "phi-fused-native-lto"}:
             self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
+        if kind.startswith("pulse-"):
+            self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
         for mode in modes:
             self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
             data = trace.read_bytes()
@@ -210,7 +213,7 @@ class MatrixRun:
                 reason = None
                 if family == "phi-hoist" and variant != "o3":
                     reason = "Phi ablation is O3 only"
-                elif family in {"fixed-wrap", "phi-fused"} and variant not in ("o3", "native-lto"):
+                elif family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto"):
                     reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
@@ -231,6 +234,9 @@ class MatrixRun:
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference)
         ref = reference.read_bytes()
         self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
+        if any(kind.startswith(("pulse-top2-", "pulse-combined-")) for kind, _, _ in entries):
+            self.compile("build-pulse-top2-edges", "pulse-top2-test")
+            self.run("test-pulse-top2-edges", self.executable("pulse-top2-test"))
         for kind, modes, pgo in entries:
             if not pgo:
                 self.validate(kind, modes, ref)
@@ -273,8 +279,8 @@ def main():
     args = parser.parse_args()
     if args.train_seconds > 3600:
         parser.error("--train-seconds must be at most 3600")
-    if args.fixed_wrap_ubsan and not {"fixed-wrap", "phi-fused"}.intersection(args.family or []):
-        parser.error("--fixed-wrap-ubsan requires --family fixed-wrap or --family phi-fused")
+    if args.fixed_wrap_ubsan and not set(FIXED_WRAP_FAMILIES).intersection(args.family or []):
+        parser.error("--fixed-wrap-ubsan requires a fixed-wrap-derived family")
     try:
         run = MatrixRun(args)
         print(run.output, flush=True)

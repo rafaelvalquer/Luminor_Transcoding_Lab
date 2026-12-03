@@ -21,8 +21,10 @@ private_usr="$toolchain/root/usr"
 # GCC's C++ driver is relocated, while the matching linker plugin and LTO
 # wrapper are already installed with the system GCC package.
 linker_plugin=$(gcc -print-file-name=liblto_plugin.so)
-test -f "$linker_plugin"
+lto_wrapper=$(gcc -print-prog-name=lto-wrapper)
+test -f "$linker_plugin" && test -x "$lto_wrapper"
 gcc_support=$(dirname "$linker_plugin")
+gcc_libexec=$(dirname "$lto_wrapper")
 cat >"$toolchain/bin/g++" <<EOF
 #!/usr/bin/env bash
 exec "$private_usr/bin/x86_64-linux-gnu-g++-14" \
@@ -30,6 +32,7 @@ exec "$private_usr/bin/x86_64-linux-gnu-g++-14" \
     -isystem "$private_usr/include/x86_64-linux-gnu/c++/14" \
     -isystem "$private_usr/include/c++/14/backward" \
     -B"$gcc_support/" \
+    -B"$gcc_libexec/" \
     -L"$private_usr/lib/gcc/x86_64-linux-gnu/14" "\$@"
 EOF
 cat >"$toolchain/bin/cmake" <<EOF
@@ -45,5 +48,7 @@ EOF
 ln -s "$private_usr/bin/ninja" "$toolchain/bin/ninja"
 chmod +x "$toolchain/bin/g++" "$toolchain/bin/cmake" "$toolchain/bin/ctest"
 "$toolchain/bin/g++" --version
+printf 'int main() { return 0; }\n' | "$toolchain/bin/g++" -flto -x c++ - -o "$toolchain/lto-check"
+"$toolchain/lto-check"
 "$toolchain/bin/cmake" --version
 "$toolchain/bin/ninja" --version

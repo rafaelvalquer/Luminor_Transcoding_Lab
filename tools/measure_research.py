@@ -72,6 +72,7 @@ def cases(group, machine):
             'scalar-o3-control': ('lab-candidate-o3', 'scalar'),
             'scalar-static': ('lab-scalar-static-o3', 'scalar'),
             'phi-hoist': ('lab-phi-hoist-o3', 'scalar'),
+            'fixed-wrap': ('lab-fixed-wrap-o3', 'baseline'),
             'combined': ('lab-candidate', 'avx2-combined'),
             'combined-static': ('lab-combined-static-o3', 'avx2-combined'),
             'combined-native-lto': ('lab-candidate-native-lto', 'avx2-combined'),

@@ -24,7 +24,8 @@ PULSE_PAIRS_FAMILIES = (
     "pulse-pairs-indexed-target",
 )
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
-FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES)
+APPROXIMATE_FAMILIES = ("fixed-g1-rcm",)
+FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES, *APPROXIMATE_FAMILIES)
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs")
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
@@ -47,18 +48,31 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def trace_counts(data):
-    counts = {0: 0, 2: 0, 10: 0}
+def trace_frames(data):
     offset = 0
     while offset < len(data):
         length = data[offset]
-        if length not in counts:
+        if length not in (0, 2, 10):
             raise ValueError(f"Invalid trace frame length {length} at byte {offset}")
-        counts[length] += 1
-        offset += 1 + length + 160
-    if offset != len(data) or sum(counts.values()) != TRACE_FRAMES or not all(counts.values()):
+        payload_end = offset + 1 + length
+        end = payload_end + 160
+        if end > len(data):
+            raise ValueError(f"Truncated trace frame at byte {offset}")
+        yield data[offset + 1:payload_end], data[payload_end:end]
+        offset = end
+
+
+def trace_counts(data):
+    counts = {0: 0, 2: 0, 10: 0}
+    for payload, _ in trace_frames(data):
+        counts[len(payload)] += 1
+    if sum(counts.values()) != TRACE_FRAMES or not all(counts.values()):
         raise ValueError(f"Incomplete trace: {counts}")
     return counts
+
+
+def is_approximate(kind):
+    return any(kind.startswith(f"{family}-") for family in APPROXIMATE_FAMILIES)
 
 
 def training_noise(path):
@@ -164,6 +178,7 @@ class MatrixRun:
         self.save()
 
     def validate(self, kind, modes, ref):
+        approximate = is_approximate(kind)
         self.compile(f"build-{kind}", f"lab-{kind}", f"codec-trace-{kind}")
         trace = self.output / "trial.trace"
         runner_sha256 = digest(self.executable(f"lab-{kind}").read_bytes())
@@ -177,7 +192,7 @@ class MatrixRun:
             self.run("selftest-phi-fused", self.executable(f"lab-{kind}"), "--selftest")
         if kind in {"fixed-wrap-native-lto", "phi-fused-native-lto"}:
             self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
-        if kind.startswith("pulse-"):
+        if kind.startswith("pulse-") or approximate:
             self.run(f"selftest-{kind}", self.executable(f"lab-{kind}"), "--selftest")
         if "avx2-soa" in modes:
             self.run(f"selftest-{kind}-avx2-soa", self.executable(f"lab-{kind}"), "--selftest-mode", "avx2-soa")
@@ -185,7 +200,7 @@ class MatrixRun:
             trace_log = self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
             data = trace.read_bytes()
             passed = data == ref
-            result = {"passed": passed, "sha256": digest(data), "trace_frames": trace_counts(data),
+            result = {"passed": passed and not approximate, "sha256": digest(data), "trace_frames": trace_counts(data),
                       "runner_sha256": runner_sha256}
             if kind.startswith("decoder-batch-"):
                 output = trace_log.read_text(encoding="utf-8")
@@ -203,7 +218,16 @@ class MatrixRun:
             if kind.startswith("pitch-parallel-"):
                 variant = re.fullmatch(r"pitch-parallel-(.+?)-(?:o3|lto|native-lto|pgo-lto)", kind)
                 result["pitch_simd_executed"] = variant[1] in self.manifest["pitch_kernels"]
-            if passed:
+            if approximate:
+                payload_changes = pcm_changes = 0
+                for (old_payload, old_pcm), (new_payload, new_pcm) in zip(trace_frames(ref), trace_frames(data), strict=True):
+                    payload_changes += old_payload != new_payload
+                    pcm_changes += old_pcm != new_pcm
+                raw_trace = self.output / f"{kind}-{mode}.trace"
+                trace.rename(raw_trace)
+                result.update(status="approximate-characterized", bit_exact=passed, raw_trace=raw_trace.name,
+                              payload_frames_different=payload_changes, pcm_frames_different=pcm_changes)
+            elif passed:
                 trace.unlink()
             else:
                 result["first_mismatch_byte"] = next(
@@ -211,7 +235,7 @@ class MatrixRun:
                 )
             self.manifest["validation"][f"{kind}/{mode}"] = result
             self.save()
-            if not passed:
+            if not passed and not approximate:
                 raise RuntimeError(f"{kind}/{mode} failed full byte comparison: {result}")
 
     def execute(self):
@@ -242,7 +266,7 @@ class MatrixRun:
                 if family == "phi-hoist" and variant != "o3":
                     reason = "Phi ablation is O3 only"
                 elif (family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto")
-                      and not (variant == "lto" and family in ("fixed-wrap", *PULSE_PAIRS_FAMILIES))):
+                      and not (variant == "lto" and family in ("fixed-wrap", *PULSE_PAIRS_FAMILIES, *APPROXIMATE_FAMILIES))):
                     reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "lto", "native-lto", "pgo-lto"):
                     reason = "Pitch Candidate Parallel supports O3, LTO, Native+LTO and PGO+LTO"
@@ -267,6 +291,9 @@ class MatrixRun:
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference)
         ref = reference.read_bytes()
         self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
+        if any(is_approximate(kind) for kind, _, _ in entries):
+            self.compile("build-fixed-g1-rcm-edges", "fixed-g1-rcm-test")
+            self.run("test-fixed-g1-rcm-edges", self.executable("fixed-g1-rcm-test"))
         if any(kind.startswith(("pulse-top2-", "pulse-combined-", "pulse-pairs-")) for kind, _, _ in entries):
             self.compile("build-pulse-top2-edges", "pulse-top2-test")
             self.run("test-pulse-top2-edges", self.executable("pulse-top2-test"))
@@ -308,6 +335,8 @@ def positive_int(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--family", choices=FAMILIES, action="append")
+    parser.add_argument("--characterize-approximate", action="store_true",
+                        help="allow approximate research families and record trace differences without passing the exact gate")
     parser.add_argument("--variant", choices=VARIANTS, action="append")
     parser.add_argument("--backend", choices=FAMILIES["candidate"], action="append", help="filter dynamic candidate modes")
     parser.add_argument("--jobs", type=positive_int, default=1)
@@ -323,6 +352,8 @@ def main():
     parser.add_argument("--tune", help="optional -mtune value for Native and PGO builds")
     parser.add_argument("--vector-width", choices=("128", "256", "512"), help="preferred Native and PGO vector width")
     args = parser.parse_args()
+    if set(APPROXIMATE_FAMILIES).intersection(args.family or []) and not args.characterize_approximate:
+        parser.error("approximate families require --characterize-approximate")
     if args.train_seconds > 3600:
         parser.error("--train-seconds must be at most 3600")
     if args.fixed_wrap_ubsan and not set(UBSAN_FAMILIES).intersection(args.family or []):

@@ -249,6 +249,27 @@ _Static_assert(L_SUBFRAME == LUM_PULSE_TRACKS * LUM_PULSES_PER_TRACK, "Pulse tra
 ''' + original_start)
     return replace(source, original_end, original_end + '\n#endif')
 
+def add_fixed_g1_rcm(source):
+    source = replace(source, '#include "fixedCodebookSearch.h"', '''#include "fixedCodebookSearch.h"
+#ifdef LUM_FIXED_G1_RCM
+#include "fixed_g1_rcm.h"
+_Static_assert(L_SUBFRAME == LUM_RCM_SUBFRAME, "Fixed-G1-RCM size must match the codec subframe");
+#endif''')
+    search = '\t/* search for impulses leading to a max in C^2/E : spec 3.8.1 eq53 */'
+    source = replace(source, search, '''#ifdef LUM_FIXED_G1_RCM
+\tint pulse[LUM_RCM_TRACKS];
+\tif (lum_fixed_g1_rcm(correlationSignal, Phi, pulse)) {
+\t\ti0 = pulse[0]; i1 = pulse[1]; i2 = pulse[2]; i3 = pulse[3];
+\t\tjx = i3 % 5 - 3;
+\t} else {
+#endif
+''' + search)
+    vector = '\t/* compute the fixedCodebookVector */'
+    return replace(source, vector, '''#ifdef LUM_FIXED_G1_RCM
+\t}
+#endif
+''' + vector)
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
@@ -306,6 +327,7 @@ def make_fixed_wrap(base, tree):
     path = tree / 'src' / 'fixedCodebookSearch.c'
     source = add_fused_phi(path.read_text(encoding='utf-8'))
     source = add_pulse_top_two(source)
+    source = add_fixed_g1_rcm(source)
     source = hoist_fixed_track_energy(source, row_access=True)
     source = '''#ifdef LUM_PULSE_PAIRS
 #include "pulse_pairs_avx2.h"

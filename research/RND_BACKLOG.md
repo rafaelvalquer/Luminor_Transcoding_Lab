@@ -2,9 +2,13 @@
 
 | Ordem | Hipótese | Estado | Evidência requerida |
 |---|---|---|---|
-| 1 | Consolidar B0, B1, Fused e Indexed Target | Em andamento | CPU, throughput e estabilidade pareados por host |
-| 2 | Síntese LPC em lanes independentes | Protótipo recuperado | Reprodução controlada, continuidade de fluxo e custo completo do decoder |
-| 3 | Fixed-G1-RCM N=4 | Formulação em revisão | Candidatos visitados, bitstream, interoperabilidade, custo e qualidade em português e ruído |
-| 4 | Poda exata de linhas na busca final | Limite candidato em revisão | Prova e testes de referência antes de medir ganho líquido |
-| 5 | Capacidade e integração RTPengine | Pendente | Prazos sob carga, estabilidade prolongada e medição do processo em ambiente isolado |
+| P0 | Recuperar integração e CI | Em validação | CI e revisão independente no commit candidato |
+| P1 | Resíduo AVX2, EXP-081 | Triagem Xeon registrada | Ablação A/B/C/D, flags por host, trace exato e série longa |
+| P2 | Fused/Indexed Target com pares, persistência e resíduo | Pendente | Matriz C1–C8 em cada arquitetura |
+| P3 | Ocupação real de SoA | Pendente | Lotes parciais, pacing, latência de cauda, PCM e estados |
+| P4 | Fixed-G1-RCM N=2/3/4 | N=4 medido | Candidatos visitados, interoperabilidade, ViSQOL e escuta por idioma e ruído |
+| P5 | Amortizar poda exata | EXP-073 rejeitado por CPU | Prova exata e ganho líquido frente ao encoder local |
+| P6 | Perfil completo do pós-filtro | Agregado medido | Estágios separados em corpus real |
+| P7–P8 | Capacidade Ryzen e escalonamento Xeon | Sem capacidade confirmada | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
+| P9 | RTPengine isolado | Loopback concluído | Mesma revisão Debian e flags em todos os braços, pacing e carga |
 | — | Prefixos Phi densos com extração por lane | Rejeitada | Retomar apenas com outra hipótese de armazenamento e artefatos reproduzíveis |

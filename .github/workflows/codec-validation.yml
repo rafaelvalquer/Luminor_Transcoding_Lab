@@ -3,15 +3,25 @@ name: Codec validation
 on:
   pull_request:
   push:
-    branches: [main, 'codex/v06-*']
+    branches: [main, 'codex/v06-*', 'codex/v061-*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  integration:
+    name: Check integration markers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_merge_markers.py
+
   linux:
     name: Linux ${{ matrix.name }}
+    needs: integration
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -30,18 +40,29 @@ jobs:
       - run: python3 tools/prepare.py
       - name: Exact and approximate differential traces
         run: >-
-          python3 tools/compiler_matrix.py --jobs 2 --variant o3
+          python3 tools/compiler_matrix.py --work-dir build/ci --jobs 2 --variant o3
           --cc ${{ matrix.cc }} --cxx ${{ matrix.cxx }}
-          --family baseline --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
-          --family pulse-pairs-bounded --family fixed-g1-rcm --characterize-approximate
-      - name: Strict ASan and UBSan for the isolated synthesis kernel
+          --family baseline --family fixed-wrap --family pulse-pairs-fused --family pulse-pairs-indexed-target
+          --family pulse-pairs-bounded --family decoder-batch-scalar --family decoder-batch-avx2
+          --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
+          --family fixed-g1-rcm --family postfilter-residual-avx2 --characterize-approximate
+      - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
           ${{ matrix.cc }} -O1 -g -DLUM_TEST_SYNTHESIS_PAIRS -fsanitize=address,undefined \
             -fno-sanitize-recover=all research/prototypes/decoder_synthesis_soa_avx2.c -o build/lpc-check
           build/lpc-check --check-only
+          ${{ matrix.cc }} -O1 -g -Inative -fsanitize=address,undefined \
+            -fno-sanitize-recover=all tests/postfilter_residual_test.c -o build/residual-check
+          build/residual-check
+      - name: Metrics, backend and export
+        run: |
+          cmake --build build/ci/build --target lab-baseline --parallel 2
+          python3 tests/bench_metrics.py build/ci/build/bin/lab-baseline
+          python3 -m unittest discover -s tests -p 'test_*.py'
 
   windows:
     name: Windows MinGW GCC
+    needs: integration
     runs-on: windows-latest
     defaults:
       run:
@@ -60,6 +81,13 @@ jobs:
       - run: python tools/prepare.py
       - name: Exact and approximate differential traces
         run: >-
-          python tools/compiler_matrix.py --jobs 2 --variant o3
-          --family baseline --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
-          --family pulse-pairs-bounded --family fixed-g1-rcm --characterize-approximate
+          python tools/compiler_matrix.py --work-dir build/ci --jobs 2 --variant o3
+          --family baseline --family fixed-wrap --family pulse-pairs-fused --family pulse-pairs-indexed-target
+          --family pulse-pairs-bounded --family decoder-batch-scalar --family decoder-batch-avx2
+          --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
+          --family fixed-g1-rcm --family postfilter-residual-avx2 --characterize-approximate
+      - name: Metrics, backend and export
+        run: |
+          cmake --build build/ci/build --target lab-baseline --parallel 2
+          python tests/bench_metrics.py build/ci/build/bin/lab-baseline.exe
+          python -m unittest discover -s tests -p 'test_*.py'

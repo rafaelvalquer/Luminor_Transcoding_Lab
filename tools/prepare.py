@@ -417,7 +417,6 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 \t\t\t\t\trow_energy[k] = ADD32(energyM2M3Max, ADD32(Phi[i][i], ADD32(Phi[i][m2], Phi[i][m3])));
 \t\t\t\t}
 \t\t\t\tLumPulseWinner init = { m3TrackCorrelationSquare, m3TrackEnergy, m0, m1 };
-<<<<<<< HEAD
 #if defined(LUM_PULSE_BOUNDS_COUNTER)
 \t\t\t\tunsigned pruned = 0;
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_bounded_count_avx2(row_corr, col_corr, row_energy, energyM1Base,
@@ -425,9 +424,6 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 \t\t\t\tpulse_rows_offered += 8;
 \t\t\t\tpulse_rows_pruned += pruned;
 #elif defined(LUM_PULSE_BOUNDS)
-=======
-#ifdef LUM_PULSE_BOUNDS
->>>>>>> codex/v06-pulse-bounds
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_bounded_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, track_ranges[row_start]);
 #else

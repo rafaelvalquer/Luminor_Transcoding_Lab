@@ -17,5 +17,6 @@
 | EXP-078 | Binários Native+LTO do EXP-070 | Topologia e microarquitetura | [CCD e SMT no Ryzen](../experiments/EXP-078-ryzen-ccd-smt.md). Ganho agregado de 15,93% do candidato ao ir de 16 a 32 workers |
 | EXP-079 | `codex/v06-integration` | Estado SoA e microarquitetura | [Histórico de síntese persistente](../experiments/EXP-079-decoder-persistent-history.md). Trace e Annex A passaram. Throughput em execução |
 | EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
+| EXP-081 | `c6aee2b` | Resíduo AVX2 do pós-filtro | [Triagem exata](../experiments/EXP-081-postfilter-residual-avx2.md). Economia de CPU em decode no Xeon, bidirecional inconclusivo. Ablações e confirmação pendentes |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

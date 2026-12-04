@@ -29,3 +29,7 @@ O Xeon 8259CL executou dez rodadas alternadas por direção com LTO portátil, u
 | Bidirecional | 12,219 µs | 12,016 µs | 12,025 µs | 1,55% [1,41%, 1,88%] | +1,57% |
 
 O armazenamento persistente economizou 0,80% [0,64%, 1,89%] contra a mesma síntese sem cache em decode. No bidirecional, o resultado dessa ablação foi −0,02% [−0,21%, 0,18%]. A comparação mais ampla com bcg729 inclui o agrupamento e o kernel em pares. [Trace, dados do Xeon e perfil inicial](evidence/exp-079-decoder-persistent.zip)
+
+## Triagem no Ryzen
+
+Com LTO portátil, 200 chamadas, um worker e dez rodadas de cinco segundos por direção, o histórico persistente poupou 9,36% [8,57%, 10,30%] de CPU em decode contra o controle. A diferença de 0,76% frente aos pares temporários ficou inconclusiva. No bidirecional, o efeito contra bcg729 foi de 0,53% [−0,01%, 2,13%]. O arquivo de evidências inclui as duas séries Ryzen, Annex A, voz, os perfis e os lotes MC4, MC8 e MC16. [Evidência bruta](evidence/exp-079-decoder-persistent.zip)

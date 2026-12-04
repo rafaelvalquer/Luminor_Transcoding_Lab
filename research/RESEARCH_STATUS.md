@@ -1,5 +1,7 @@
 # Estado da pesquisa
 
+O ciclo v0.6.1 começou pela recuperação da integração `00c5770`. A matriz limpa inclui o resíduo AVX2 e mantém a avaliação de Fixed-G1-RCM em separado. A triagem do resíduo já tem evidência pareada de decode no Xeon. A ablação do fixed-wrap, a combinação com pares e a confirmação longa seguem abertas. [Recuperação](../V061_INTEGRATION_RECOVERY.md) · [EXP-081](../experiments/EXP-081-postfilter-residual-avx2.md)
+
 O EXP-067 foi recuperado e preservado como protótipo. A análise independente confirmou que sua comparação é local ao filtro de síntese LPC. O EXP-068 permanece rejeitado para a matriz densa e carece de código e logs recuperáveis. A branch remota permanece como referência histórica.
 
 A campanha Xeon v0.4 concluiu os quatro conjuntos de throughput e a confirmação de prazos. O ganho de throughput persiste, e as cargas testadas não passaram o critério de prazo nas três repetições. [EXP-069](../experiments/EXP-069-xeon-fused-confirmation.md) · [EXP-074](../experiments/EXP-074-xeon-realtime-confirmation.md)

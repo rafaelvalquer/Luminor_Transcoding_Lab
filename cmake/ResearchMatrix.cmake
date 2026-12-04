@@ -222,13 +222,10 @@ foreach(variant o3 lto native-lto)
   endif()
   if(family STREQUAL "pulse-pairs-bounded")
    target_compile_definitions(codec_${kind} PRIVATE LUM_PULSE_BOUNDS=1)
-<<<<<<< HEAD
    if(LAB_RESEARCH_PULSE_BOUNDS_COUNT)
     target_compile_definitions(codec_${kind} PRIVATE LUM_PULSE_BOUNDS_COUNTER=1)
     target_compile_definitions(itu-annex-a-${kind} PRIVATE LUM_PULSE_BOUNDS_COUNTER=1)
    endif()
-=======
->>>>>>> codex/v06-pulse-bounds
   endif()
   if(family IN_LIST compact_phi_families)
    target_compile_definitions(codec_${kind} PRIVATE LUM_PHI_COMPACT=1)

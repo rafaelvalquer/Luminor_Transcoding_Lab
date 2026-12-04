@@ -21,7 +21,7 @@ No Xeon, Indexed Target LTO portátil elevou o custo de CPU em 6,79% no encoder 
 
 Do EXP-067 foram recuperados o protótipo e os resultados publicados em EPYC. A mediana pareada recalculada da tabela é 4,742× para o filtro isolado. O EXP-068 está preservado como resultado negativo. Seus tempos correspondem a cerca de 22–23% menos matrizes por segundo, com implementação e logs ausentes no Git auditado. [Auditoria da branch](V06_BRANCH_AUDIT.md)
 
-A revisão desta etapa foi distribuída entre auditoria independente do decoder, matemática de busca e metodologia de benchmark. O histórico remoto foi preservado. A main permanece na versão 0.4.0 enquanto os experimentos seguintes são testados no worktree de integração.
+A pesquisa v0.6 foi incorporada pela integração `00c5770`, com marcadores de conflito corrigidos no ciclo v0.6.1. O laboratório conserva a versão de execução 0.4.0 e o esquema de métricas 3. Os hashes das builds históricas constam dos respectivos manifestos de evidência. [Recuperação v0.6.1](V061_INTEGRATION_RECOVERY.md)
 
 ## Decoder inteiro e prazos
 
@@ -36,3 +36,5 @@ No diagnóstico do Xeon com 40 chamadas, o timer adaptativo consumiu mais CPU qu
 A poda exata descartou 22,07% a 25,14% das linhas nos corpora de voz. No Xeon, acrescentou 2,11% de CPU em encode e 1,82% no bidirecional frente a Fused. Fused segue como candidato no Xeon. [EXP-073](experiments/EXP-073-exact-pulse-row-bounds.md)
 
 No Ryzen, Indexed Target escalou 14,29× em 16 núcleos físicos e 16,57× com 32 workers. O piloto RTPengine confirmou a troca da biblioteca e o rollback em contêiner. O bitstream G.729 da build upstream com LTO divergiu do pacote Debian. [EXP-078](experiments/EXP-078-ryzen-ccd-smt.md) · [EXP-080](experiments/EXP-080-rtpengine-loopback-abi.md)
+
+O histórico persistente passou no gate exato, com evidência de economia em decode e efeito bidirecional inconclusivo no Ryzen. O resíduo AVX2 no Xeon economizou 6,57% [6,45%, 6,67%] no braço de decode e 1,05% [−1,53%, 1,34%] no bidirecional, em triagem LTO portátil. Fused e Indexed Target seguem candidatos de suas plataformas, a síntese e o resíduo seguem experimentais, a poda atual fica rejeitada por custo e Fixed-G1-RCM aguarda gates de qualidade. [EXP-079](experiments/EXP-079-decoder-persistent-history.md) · [EXP-081](experiments/EXP-081-postfilter-residual-avx2.md)

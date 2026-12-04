@@ -2,6 +2,10 @@
 
 Laboratório local de pesquisa G.711 ↔ G.729 para Windows x64, com frontend no navegador, backend Python (biblioteca padrão) e motor C/C++ nativo. Sem Docker, WSL, Visual Studio Build Tools, Node.js ou serviços externos em execução. Usa GCC/WinLibs, CMake e Ninja. O ZIP contém fontes e scripts, não executáveis Windows pré-compilados.
 
+## Pesquisa v0.6.1
+
+A recuperação da integração mantém o laboratório na versão 0.4.0 e as métricas no esquema 3. A pesquisa v0.6.1 valida os candidatos de encoder e decoder em Linux GCC, Linux Clang e Windows MinGW. O estado de cada engine, os controles por arquitetura e os critérios de promoção estão nos [resultados v0.6](V06_RESULTS.md), na [recuperação da integração](V061_INTEGRATION_RECOVERY.md) e no [registro de experimentos](research/EXPERIMENT_REGISTRY.md).
+
 ## Pesquisa v0.4
 
 A v0.4 mantém bcg729 com GCC LTO portátil como B1 e reúne os experimentos de Phi esparsa, compacta e indexada, seleção de pares AVX2 e correlação alvo–impulso entre atrasos. A geração dos candidatos experimentais é opcional na matriz de pesquisa. O [relatório v0.4](V04_RESULTS.md) reúne os resultados no Xeon e no Ryzen, os testes de integridade e o estado da campanha em tempo real.

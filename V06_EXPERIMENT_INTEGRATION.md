@@ -19,3 +19,5 @@ python server.py
 ```
 
 As suítes de busca de pulsos e decoder usam os alvos comparáveis da matriz. O painel continua vinculando o servidor ao loopback. O workflow de CI verifica funcionalidade e integridade. Os resultados de CPU e capacidade vêm de campanhas próprias.
+
+A integração `00c5770` incorporou as linhas de pesquisa da v0.6 e deixou cinco arquivos com marcadores de conflito. A recuperação v0.6.1 restabelece a instrumentação opt-in de poda, as famílias do decoder e o resíduo no CI, com validação funcional em três toolchains. [Auditoria da recuperação](V061_INTEGRATION_RECOVERY.md)

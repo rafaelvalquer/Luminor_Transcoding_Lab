@@ -167,6 +167,7 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_avx2(const int16_t row_corr
                                   best, 0, phi_ranges, 0);
 }
 
+<<<<<<< HEAD
 #ifdef LUM_PULSE_BOUNDS_COUNTER
 __attribute__((target("avx2")))
 static inline LumPulseWinner lum_pulse_pairs_bounded_count_avx2(const int16_t row_corr[8], const int16_t col_corr[8],
@@ -178,4 +179,6 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_count_avx2(const int16_t ro
 }
 #endif
 
+=======
+>>>>>>> codex/v06-pulse-bounds
 #endif

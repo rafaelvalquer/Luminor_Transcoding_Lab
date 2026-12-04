@@ -159,6 +159,7 @@ def cases(group, machine):
                                        ('compact', 'indexed'), ('fused', 'target'), ('fused', 'indexed-target'),
                                        ('indexed', 'indexed-target'), ('target', 'indexed-target'),
                                        ('fused', 'bounded'))]
+<<<<<<< HEAD
                 + [('baseline-pgo-lto', case) for case in pitch_pgo]
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
                    for family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY)]
@@ -168,6 +169,9 @@ def cases(group, machine):
                    for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-pairs-{variant}', f'decoder-batch-avx2-persistent-{variant}')
                    for variant, _ in decoder_variants])
+=======
+                + [('baseline-pgo-lto', case) for case in pitch_pgo])
+>>>>>>> codex/v06-pulse-bounds
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
                'smt-fixed-total': {'calls': 200, 'workers': 2, 'affinity': 'smt'},

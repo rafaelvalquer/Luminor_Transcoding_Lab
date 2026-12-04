@@ -30,9 +30,10 @@ def main():
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
     args.output.mkdir(parents=True)
     corpus = None
+    cpu_id = None
 
     def run(stage, name, calls, rep, seconds):
-        nonlocal corpus
+        nonlocal corpus, cpu_id
         command = [str(engines[name]), '--backend', 'baseline', '--mode', 'realtime', '--law', 'pcma',
                    '--direction', 'both', '--timer', 'native', '--traffic', 'staggered', '--ptime', '20',
                    '--audio', 'wav', '--wav', str(args.wav.resolve()), '--wav-spread', '1',
@@ -45,12 +46,27 @@ def main():
         event = next(e for e in map(json.loads, proc.stdout.splitlines()) if e['type'] == 'result')
         if corpus is None:
             corpus = event['corpus_fnv1a64']
-        if event['corpus_fnv1a64'] != corpus or not all(w['pinned'] for w in event['workers']):
-            raise RuntimeError(f'Corpus or affinity mismatch in {log}')
+        if event['corpus_fnv1a64'] != corpus:
+            raise RuntimeError(f'Corpus mismatch in {log}')
+        workers = event['workers']
+        if len(workers) != 1 or not workers[0]['pinned'] or workers[0]['cpu_id'] is None:
+            raise RuntimeError(f'Expected one pinned worker in {log}')
+        if cpu_id is None:
+            cpu_id = workers[0]['cpu_id']
+        if workers[0]['cpu_id'] != cpu_id:
+            raise RuntimeError(f'CPU changed within the paired experiment in {log}')
+        if event['timer'] != 'native' or event['timer_fallbacks']:
+            raise RuntimeError(f'Native timer did not run without fallback in {log}')
+        # One packet every 20 ms in each of the two directions.
+        if event['expected_packets'] != calls * seconds * 100:
+            raise RuntimeError(f'Unexpected admitted workload in {log}')
         approved = (event['late'] == 0 and event['missing'] == 0 and
-                    all(w['cpu_percent'] <= args.cpu_budget for w in event['workers']))
+                    workers[0]['cpu_percent'] <= args.cpu_budget)
         return {'pass': approved, 'cpu_percent': event['cpu_percent_workers'],
-                'late': event['late'], 'missing': event['missing'], 'p99_ms': event['p99_ms'],
+                'expected_packets': event['expected_packets'], 'late': event['late'], 'missing': event['missing'],
+                'p99_ms': event['p99_ms'], 'wake_p99_ms': event['wake_p99_ms'],
+                'queue_p99_ms': event['queue_p99_ms'], 'service_p99_ms': event['service_p99_ms'],
+                'max_ms': event['max_ms'],
                 'log': log.name, 'checksum': event['checksum']}
 
     def sample(stage, calls, seconds):
@@ -86,7 +102,7 @@ def main():
         for name, rows in records.items():
             if passed[name] is None and all(row['pass'] for row in rows):
                 passed[name] = calls
-    summary = {**manifest, 'corpus_fnv1a64': corpus, 'screen': screen, 'confirmation': validation,
+    summary = {**manifest, 'corpus_fnv1a64': corpus, 'cpu_id': cpu_id, 'screen': screen, 'confirmation': validation,
                'confirmed_sustainable_calls': passed}
     (args.output / 'summary.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
 

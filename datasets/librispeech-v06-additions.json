@@ -1,0 +1,36 @@
+{
+  "dataset": "https://huggingface.co/datasets/openslr/librispeech_asr",
+  "config": "clean",
+  "split": "test",
+  "license": "CC-BY-4.0",
+  "selections": [
+    {
+      "utterance": "1580-141083-0051",
+      "speaker": "1580",
+      "row_index": 2000,
+      "file": "1580-141083-0051.flac",
+      "sha256": "3f7d90044d1a1ec56c95e9f0ec7a5bd1f1914259b6441148ea2991a341950b77"
+    },
+    {
+      "utterance": "61-70970-0008",
+      "speaker": "61",
+      "row_index": 2250,
+      "file": "61-70970-0008.flac",
+      "sha256": "3090c2f73b6980d220e505000fa72c27ac42235ac0f0aa9c9b254e4c918d4e0a"
+    },
+    {
+      "utterance": "1320-122617-0032",
+      "speaker": "1320",
+      "row_index": 110,
+      "file": "1320-122617-0032.flac",
+      "sha256": "42c1833f32cd20ffb87c569b03a0b8283aa54b76f01a905d83085652b728ec78"
+    },
+    {
+      "utterance": "5639-40744-0038",
+      "speaker": "5639",
+      "row_index": 175,
+      "file": "5639-40744-0038.flac",
+      "sha256": "d8ee49d86f3ead7e628d1ba6f1ea752d6ab653550c77602b8f0f32e039bbae7d"
+    }
+  ]
+}

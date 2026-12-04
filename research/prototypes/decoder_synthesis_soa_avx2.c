@@ -14,6 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef LUM_TEST_SYNTHESIS_PAIRS
+#include "../../native/decoder_synthesis_pairs_avx2.h"
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -118,6 +121,15 @@ static void synthesize_avx2_soa(
     }
 }
 
+#ifdef LUM_TEST_SYNTHESIS_PAIRS
+__attribute__((target("avx2"), noinline))
+static void synthesize_avx2_pairs(const int16_t excitation[FRAME_SAMPLES][CHANNELS],
+    const int16_t lpc[LPC_ORDER][CHANNELS], int16_t reconstructed[LPC_ORDER + FRAME_SAMPLES][CHANNELS]) {
+    lum_synthesis_pairs(excitation, lpc, reconstructed);
+    memcpy(reconstructed, reconstructed + FRAME_SAMPLES, LPC_ORDER * sizeof(reconstructed[0]));
+}
+#endif
+
 static uint32_t random_state = UINT32_C(0x9e3779b9);
 static uint32_t random_u32(void) {
     random_state ^= random_state << 13;
@@ -160,7 +172,7 @@ static void transpose_output(
             output_aos[channel][sample] = reconstructed_soa[LPC_ORDER + sample][channel];
 }
 
-static double benchmark(int use_avx2,
+static double benchmark(int arm,
     const int16_t excitation[INPUT_FRAMES][CHANNELS][FRAME_SAMPLES],
     const int16_t lpc[INPUT_FRAMES][CHANNELS][LPC_ORDER],
     const int16_t history[CHANNELS][LPC_ORDER]) {
@@ -177,10 +189,14 @@ static double benchmark(int use_avx2,
     }
 
     const double start = monotonic_seconds();
-    if (use_avx2) {
+    if (arm) {
         for (int iteration = 0; iteration < BENCH_ITERATIONS; ++iteration) {
             const int frame = iteration % INPUT_FRAMES;
             transpose_inputs(excitation[frame], lpc[frame], excitation_soa, lpc_soa);
+#ifdef LUM_TEST_SYNTHESIS_PAIRS
+            if (arm == 2) synthesize_avx2_pairs(excitation_soa, lpc_soa, reconstructed_soa);
+            else
+#endif
             synthesize_avx2_soa(excitation_soa, lpc_soa, reconstructed_soa);
             transpose_output(reconstructed_soa, output);
             /* Keep every scattered sample live without timing a checksum. */
@@ -224,6 +240,12 @@ int main(void) {
             for (int tap = 0; tap < LPC_ORDER; ++tap) {
                 lpc_frames[0][channel][tap] = (int16_t)random_u32();
                 if (reset_history) reconstructed_initial[channel][tap] = (int16_t)random_u32();
+#ifdef LUM_TEST_SYNTHESIS_PAIRS
+                if (trial == 0) {
+                    lpc_frames[0][channel][tap] = INT16_MIN;
+                    reconstructed_initial[channel][tap] = INT16_MIN;
+                }
+#endif
             }
         }
 
@@ -237,7 +259,11 @@ int main(void) {
 
         transpose_inputs(excitation_frames[0], lpc_frames[0], excitation_soa, lpc_soa);
         synthesize_scalar_aos(excitation_frames[0], lpc_frames[0], reconstructed_scalar);
+#ifdef LUM_TEST_SYNTHESIS_PAIRS
+        synthesize_avx2_pairs(excitation_soa, lpc_soa, reconstructed_soa);
+#else
         synthesize_avx2_soa(excitation_soa, lpc_soa, reconstructed_soa);
+#endif
         transpose_output(reconstructed_soa, output_soa);
 
         for (int channel = 0; channel < CHANNELS; ++channel) {
@@ -276,15 +302,21 @@ int main(void) {
         for (int tap = 0; tap < LPC_ORDER; ++tap)
             reconstructed_initial[channel][tap] = (int16_t)random_u32();
 
-    puts("pair,first,scalar_ns,avx2_ns,speedup");
+    const char *const names[] = {"scalar", "avx2", "avx2_pairs"};
+#ifdef LUM_TEST_SYNTHESIS_PAIRS
+    const int reference = 1;
+#else
+    const int reference = 0;
+#endif
+    printf("pair,first,%s_ns,%s_ns,speedup\n", names[reference], names[reference + 1]);
     for (int round = 0; round < BENCH_ROUNDS; ++round) {
         const int first = round % 2;
         double times[2];
         for (int leg = 0; leg < 2; ++leg) {
             const int arm = first ^ leg;
-            times[arm] = benchmark(arm, excitation_frames, lpc_frames, reconstructed_initial);
+            times[arm] = benchmark(reference + arm, excitation_frames, lpc_frames, reconstructed_initial);
         }
-        printf("%d,%s,%.3f,%.3f,%.5f\n", round + 1, first ? "avx2" : "scalar",
+        printf("%d,%s,%.3f,%.3f,%.5f\n", round + 1, names[reference + first],
             times[0], times[1], times[0] / times[1]);
     }
     return 0;

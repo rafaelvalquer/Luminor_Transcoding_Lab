@@ -160,6 +160,8 @@ def cases(group, machine):
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
                    for family in DECODER_BATCH_FAMILIES]
                 + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
+                   for variant, _ in decoder_variants]
+                + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')
                    for variant, _ in decoder_variants])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
@@ -186,6 +188,7 @@ def main():
     parser.add_argument('--wav', type=lambda value: Path(value).resolve(),
                         help='PCM16 mono 8 kHz evaluation input')
     parser.add_argument('--wav-spread', action='store_true', help='distribute stream starts over the WAV')
+    parser.add_argument('--decode-input', type=Path, help='use a fixed packed G.729 corpus for all engines')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--matrix-workers', type=int, choices=(1, 2), help='override the compiler matrix placement')
@@ -251,6 +254,9 @@ def main():
                              sorted({v.get('binary', 'lab-baseline') for v in available.values()})}}
     if args.wav:
         manifest['dataset'] = {'path': str(args.wav), 'sha256': digest(args.wav)}
+    if args.decode_input:
+        args.decode_input = args.decode_input.resolve(strict=True)
+        manifest['decode_input'] = {'path': str(args.decode_input), 'sha256': digest(args.decode_input)}
     cache = args.build_dir / 'CMakeCache.txt'
     if cache.is_file():
         manifest['cmake'] = {line.split('=', 1)[0]: line.split('=', 1)[1]
@@ -267,6 +273,7 @@ def main():
         counters = ('cpu_percent_workers', 'expected_packets', 'wake_p99_ms', 'queue_p99_ms',
                     'service_p99_ms', 'p99_ms', 'p999_ms', 'max_ms', 'late', 'missing', 'timer_fallbacks')
     out_csv = directory / 'metrics.csv'
+    frozen_fingerprint = None
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
         writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
@@ -280,6 +287,8 @@ def main():
                     config.update(audio='wav', wav=str(args.wav))
                     if args.wav_spread:
                         config['wav_spread'] = True
+                if args.decode_input:
+                    config['decode_input'] = str(args.decode_input)
                 config.update(available[name])
                 if args.direction:
                     config['direction'] = args.direction
@@ -297,6 +306,12 @@ def main():
                 process.check_returncode()
                 events = [json.loads(line) for line in process.stdout.splitlines()]
                 metrics = next(event for event in events if event.pop('type', None) == 'result')
+                if args.decode_input:
+                    fingerprint = metrics.get('corpus_fnv1a64')
+                    if frozen_fingerprint is None:
+                        frozen_fingerprint = fingerprint
+                    if not fingerprint or fingerprint != frozen_fingerprint:
+                        raise RuntimeError(f'{trial_id}: frozen decode corpus fingerprint differs')
                 if name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
                     raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(

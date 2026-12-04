@@ -103,7 +103,7 @@ struct Config {
  int channel_offset=0,channel_stride=1;
  int64_t sync_start_ns=0;
  std::string backend="baseline",mode="realtime",law="pcma",traffic="staggered",
-             audio="synthetic",wav,direction="both",affinity="none",cpus,
+             audio="synthetic",wav,decode_input,export_decode_input,direction="both",affinity="none",cpus,
              pipeline="full",timer="native";
  bool telemetry=true,checksum=true,private_corpus=false,wav_spread=false;
 };
@@ -124,6 +124,11 @@ static Corpus corpus(const Config& c){
  const bool prepare_pcm=c.pipeline=="codec"||c.pipeline=="channel";
  if(prepare_pcm)result.prepared_pcm.resize(streams);
  auto wav=c.audio=="wav"?read_wav(c.wav):std::vector<int16_t>{};
+ std::ifstream frozen;
+ if(!c.decode_input.empty()){
+  frozen.open(c.decode_input,std::ios::binary);
+  if(!frozen)throw std::runtime_error("Cannot open frozen G.729 decode input");
+ }
  const size_t wav_frames=wav.size()/80;
  const bool pcma=c.law=="pcma";
  for(int s=0;s<streams;s++){
@@ -146,13 +151,29 @@ static Corpus corpus(const Config& c){
     result.fingerprint=mix(result.fingerprint,code);
     if(prepare_pcm)result.prepared_pcm[s][f][i]=pcma?unalaw(code):unulaw(code);
    }
-   uint8_t n=0;
-   bcg729Encoder(enc.get(),b.data(),input.b.data(),&n);
-   if(n!=10)throw std::runtime_error("Unexpected G729 frame length");
+   if(frozen.is_open()){
+    if(!frozen.read(reinterpret_cast<char*>(input.b.data()),input.b.size()))
+     throw std::runtime_error("Truncated frozen G.729 decode input");
+   }else{
+    uint8_t n=0;
+    bcg729Encoder(enc.get(),b.data(),input.b.data(),&n);
+    if(n!=10)throw std::runtime_error("Unexpected G729 frame length");
+   }
    for(auto byte:input.b)result.fingerprint=mix(result.fingerprint,byte);
   }
  }
+ if(frozen.is_open()&&frozen.peek()!=std::ifstream::traits_type::eof())
+  throw std::runtime_error("Trailing bytes in frozen G.729 decode input");
  return result;
+}
+
+static void export_decode_input(const std::string& path,const Corpus& source){
+ std::ofstream output(path,std::ios::binary);
+ output.exceptions(std::ios::badbit|std::ios::failbit);
+ for(const auto& stream:source.encoded)
+  for(const auto& packet:stream)
+   output.write(reinterpret_cast<const char*>(packet.b.data()),packet.b.size());
+ output.close();
 }
 struct Channel {
  Enc enc;
@@ -482,7 +503,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
         const auto& input=d.encoded[channel->stream][channel->offset];
         lanes[i]={channel->dec.get(),input.b.data(),decoded[i].data()};
        }
-       {LUM_SCOPE(P_DECODE);lum_decode_active_batch(lanes.data(),n);}
+       lum_decode_active_batch(lanes.data(),n);
        if(record){
         ++st.decoder_batches;
         st.decoder_full_batches+=(n==LUM_DECODE_BATCH_WIDTH);
@@ -564,6 +585,8 @@ static Config parse(int argc,char**argv){
   else if(k=="--traffic")c.traffic=v;
   else if(k=="--audio")c.audio=v;
   else if(k=="--wav")c.wav=v;
+  else if(k=="--decode-input")c.decode_input=v;
+  else if(k=="--export-decode-input")c.export_decode_input=v;
   else if(k=="--wav-spread")c.wav_spread=flag();
   else if(k=="--direction")c.direction=v;
   else if(k=="--affinity")c.affinity=v=="1"?"logical":v=="0"?"none":v;
@@ -600,6 +623,10 @@ static Config parse(int argc,char**argv){
   throw std::runtime_error("Codec control requires an uninstrumented binary");
 #endif
  }
+ if((!c.decode_input.empty()||!c.export_decode_input.empty())&&c.pipeline=="scheduler")
+  throw std::runtime_error("Scheduler-only runs do not consume a codec corpus");
+ if(!c.decode_input.empty()&&!c.export_decode_input.empty())
+  throw std::runtime_error("Choose either import or export of frozen decode input");
  return c;
 }
 
@@ -725,6 +752,10 @@ int main(int argc,char**argv){
    throw std::runtime_error("Affinity policy provides fewer CPUs than workers");
   std::cout<<"{\"type\":\"phase\",\"message\":\"Preparando corpus e contextos fora da medicao\"}"<<std::endl;
   auto d=c.pipeline=="scheduler"?Corpus{}:corpus(c);
+  if(!c.export_decode_input.empty()){
+   export_decode_input(c.export_decode_input,d);
+   return 0;
+  }
   std::vector<Stats> stats(c.workers);
   std::vector<Live> lives(c.workers);
   std::vector<std::thread> threads;

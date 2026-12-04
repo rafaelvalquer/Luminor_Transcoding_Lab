@@ -13,10 +13,10 @@ import uuid
 
 if __package__:
     from .compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
-                                  POSTFILTER_FAMILY, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
+                                  POSTFILTER_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
 else:
     from compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
-                                 POSTFILTER_FAMILY, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
+                                 POSTFILTER_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -126,8 +126,9 @@ def cases(group, machine):
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
         decoder_variants = (('o3', 'baseline-o3'), ('lto', 'baseline-lto-control'),
                             ('native-lto', 'baseline-native-lto'))
-        decoder_cases = [f'{family}-{variant}' for family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY)
+        decoder_cases = [f'{family}-{variant}' for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES)
                          for variant, _ in decoder_variants]
+        wrap_controls = {'o3': 'fixed-wrap', 'lto': 'fixed-wrap-lto', 'native-lto': 'fixed-wrap-native-lto'}
         pairs.update({case: (f'lab-{case}', 'baseline') for case in
                       pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
@@ -161,7 +162,13 @@ def cases(group, machine):
                                        ('fused', 'bounded'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo]
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
-                   for family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY)]
+                   for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES)]
+                + [(control, wrap_controls[variant]) for variant, control in decoder_variants
+                   if variant != 'lto']
+                + [(wrap_controls[variant], f'postfilter-residual-avx2-{variant}')
+                   for variant, _ in decoder_variants]
+                + [(f'postfilter-residual-avx2-{variant}', f'postfilter-residual-avx2-pairs-{variant}')
+                   for variant, _ in decoder_variants]
                 + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
                    for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')
@@ -228,7 +235,7 @@ def main():
             parser.error('Approximate encoders require --direction encode or both')
         configs.update({name: {'binary': f'lab-{name}', 'backend': 'baseline'} for name in approximate})
         contrasts.extend((control, name) for name, control in approximate.items())
-    decoder_prefixes = ('decoder-batch-', POSTFILTER_FAMILY + '-')
+    decoder_prefixes = ('decoder-batch-', 'postfilter-residual-')
     if args.group == 'compiler' and args.direction not in ('decode', 'both'):
         if any(name.startswith(decoder_prefixes) for name in args.case or ()):
             parser.error('decoder comparisons require --direction decode or both')
@@ -248,7 +255,7 @@ def main():
     if not machine['avx2']:
         unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-'))
         unavailable_isa.update(name for name in configs if name.startswith('decoder-batch-avx2-'))
-        unavailable_isa.update(name for name in configs if name.startswith(POSTFILTER_FAMILY + '-'))
+        unavailable_isa.update(name for name in configs if name.startswith('postfilter-residual-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')

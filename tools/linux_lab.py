@@ -222,6 +222,8 @@ def run_matrix(args, source, output, cc, cxx, env):
                 if (not result.get("passed") or mode != "baseline" or not result.get("pitch_simd_executed", True)
                         or not result.get("decoder_simd_executed", True)):
                     continue
+                if kind == "fixed-wrap-o3":
+                    kind = "fixed-wrap"
                 if kind == "baseline-native" or kind == "baseline-lto":
                     kind += "-control"
                 if kind in available:

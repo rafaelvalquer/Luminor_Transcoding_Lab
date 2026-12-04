@@ -45,7 +45,8 @@ jobs:
           --family baseline --family fixed-wrap --family pulse-pairs-fused --family pulse-pairs-indexed-target
           --family pulse-pairs-bounded --family decoder-batch-scalar --family decoder-batch-avx2
           --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
-          --family fixed-g1-rcm --family postfilter-residual-avx2 --characterize-approximate
+          --family fixed-g1-rcm --family postfilter-residual-avx2 --family postfilter-residual-avx2-pairs
+          --characterize-approximate
       - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
           ${{ matrix.cc }} -O1 -g -DLUM_TEST_SYNTHESIS_PAIRS -fsanitize=address,undefined \
@@ -85,7 +86,8 @@ jobs:
           --family baseline --family fixed-wrap --family pulse-pairs-fused --family pulse-pairs-indexed-target
           --family pulse-pairs-bounded --family decoder-batch-scalar --family decoder-batch-avx2
           --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
-          --family fixed-g1-rcm --family postfilter-residual-avx2 --characterize-approximate
+          --family fixed-g1-rcm --family postfilter-residual-avx2 --family postfilter-residual-avx2-pairs
+          --characterize-approximate
       - name: Metrics, backend and export
         run: |
           cmake --build build/ci/build --target lab-baseline --parallel 2

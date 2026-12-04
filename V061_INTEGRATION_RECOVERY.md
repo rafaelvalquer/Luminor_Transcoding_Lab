@@ -33,10 +33,10 @@ A matriz cobre solução escalar, caminhos AVX2 e fallback dos lotes incompletos
 | `dtx.c:162` | Deslocamento à esquerda de valor negativo na atualização DTX. A correção aplica a escala por representação sem sinal. |
 | `gainQuantization.c:149` | Deslocamento à esquerda de acumulador negativo em 64 bits. A correção representa o deslocamento módulo 2⁶⁴. |
 
-Os seis diagnósticos são UB de aritmética C, com mensagens de UBSan sobre overflow ou deslocamento. A linha experimental fixed-wrap tem gate diferencial próprio e mantém B0 em bcg729 upstream. Os diagnósticos existentes impedem usar UBSan estrito no pipeline B0 completo. Os gates de kernel mantêm ASan e UBSan habilitados e interrompem no primeiro diagnóstico.
+Os seis diagnósticos são UB de aritmética C, com mensagens de UBSan sobre overflow ou deslocamento. O EXP-047 corrige esses pontos no fixed-wrap e mantém B0 em bcg729 upstream. Nesta recuperação, a validação Clang O3 com UBSan fatal reproduziu o trace completo de fixed-wrap e bounded. Os diagnósticos existentes impedem usar UBSan estrito no pipeline B0 completo. Os gates de kernel mantêm ASan e UBSan habilitados e interrompem no primeiro diagnóstico. [EXP-047](experiments/EXP-047.md)
 
 ## Identidade e integração
 
 O laboratório de execução continua na versão 0.4.0, com esquema 3 de métricas. A v0.6.1 identifica o ciclo de pesquisa e recuperação. A tag publicada `v0.4.0` continua na sua referência histórica. Os experimentos mantêm seus commits de implementação e os manifestos das fontes e binários medidos.
 
-A validação local precede a revisão independente e o CI do mesmo SHA candidato. A publicação na main requer esses dois resultados e a possibilidade de atualizar a referência sem reescrever histórico.
+A revisão independente e os quatro jobs do GitHub Actions aprovaram `b3ee1136c2059a31e92ccf0cc7890623fd863605`. A main foi publicada por fast-forward de `00c5770` para esse SHA. [Execução do CI](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47404575190)

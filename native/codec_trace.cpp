@@ -2,9 +2,9 @@ extern "C" {
 #include <bcg729/decoder.h>
 #ifdef LAB_DECODER_BATCH
 #include "decoder_batch.h"
-#include "typedef.h"
 #endif
 #include <bcg729/encoder.h>
+#include "typedef.h"
 }
 
 #include "luminor_runtime.h"
@@ -144,7 +144,29 @@ void write_frame(std::ofstream& out, const Channel& channel, uint8_t len, const 
     }
 }
 
-void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint32_t seed) {
+template<class... Fields>
+void write_fields(std::ofstream& out, const Fields&... fields) {
+    (out.write(reinterpret_cast<const char*>(&fields), sizeof(fields)), ...);
+}
+
+void write_decoder_state(std::ofstream& out, const bcg729DecoderChannelContextStruct& state) {
+    const auto& cng = *state.CNGChannelContext;
+    // Serialize values and buffer-relative offsets, without addresses or struct padding.
+    write_fields(out, state.previousqLSP, state.excitationVector, state.boundedAdaptativeCodebookGain,
+                 state.adaptativeCodebookGain, state.fixedCodebookGain, state.reconstructedSpeech,
+                 state.pseudoRandomSeed, state.CNGpseudoRandomSeed, state.lastqLSF, state.previousLCodeWord,
+                 state.lastValidL0, state.previousIntPitchDelay, state.previousGainPredictionError,
+                 state.residualSignalBuffer, state.scaledResidualSignalBuffer,
+                 state.longTermFilteredResidualSignalBuffer,
+                 state.longTermFilteredResidualSignal - state.longTermFilteredResidualSignalBuffer,
+                 state.shortTermFilteredResidualSignalBuffer,
+                 state.shortTermFilteredResidualSignal - state.shortTermFilteredResidualSignalBuffer,
+                 state.previousAdaptativeGain, state.inputX0, state.inputX1, state.outputY2, state.outputY1,
+                 state.previousFrameIsActiveFlag, cng.receivedSIDGain, cng.smoothedSIDGain,
+                 cng.qLSP, cng.lastFrameEnergy);
+}
+
+void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int count, bool vad, uint32_t seed) {
     std::vector<Channel> channels;
     channels.reserve(count);
     for (int i = 0; i < count; ++i) channels.emplace_back(vad, seed + 7919 * i);
@@ -238,6 +260,7 @@ void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint3
             check_decoder_buffers(*channel.decoder, *channel.oracle);
 #endif
             write_frame(out, channels[i], lengths[i], decoded[i]);
+            if (states) write_decoder_state(*states, *channels[i].decoder);
         }
     }
 }
@@ -250,20 +273,27 @@ int main(int argc, char** argv) {
             std::cout << (has_avx2() ? "avx2\n" : "portable\n");
             return 0;
         }
-        if (argc != 3) throw std::runtime_error("Usage: codec-trace BACKEND OUTPUT");
+        if (argc != 3 && argc != 4) throw std::runtime_error("Usage: codec-trace BACKEND OUTPUT [DECODER_STATES]");
         const std::string name = argv[1];
         const Backend engine = backend(name);
         if (name.rfind("avx2-", 0) == 0 && !has_avx2()) return 77;
 
         std::ofstream out(argv[2], std::ios::binary | std::ios::trunc);
         out.exceptions(std::ios::badbit | std::ios::failbit);
+        std::ofstream states;
+        if (argc == 4) {
+            states.exceptions(std::ios::badbit | std::ios::failbit);
+            states.open(argv[3], std::ios::binary | std::ios::trunc);
+        }
         luminor_set_flags(engine.search_flags);
         for (uint32_t seed : {2317U, 123509U}) {
             for (bool vad : {false, true}) {
-                for (int count : {1, 4, 8, 13, 16}) run_sequence(out, engine, count, vad, seed);
+                for (int count : {1, 4, 8, 13, 16})
+                    run_sequence(out, argc == 4 ? &states : nullptr, engine, count, vad, seed);
             }
         }
         out.close();
+        if (argc == 4) states.close();
 #ifdef LAB_DECODER_BATCH
         std::cout << "full decoder batches: " << full_decoder_batches << '\n';
         std::cout << "decoder AVX2 batches: " << (lum_decode_batch_has_avx2() ? full_decoder_batches : 0) << '\n';

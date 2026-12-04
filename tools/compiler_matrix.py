@@ -29,8 +29,8 @@ FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES, *APPROXIMATE_
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
                           "decoder-batch-avx2-persistent")
-POSTFILTER_FAMILY = "postfilter-residual-avx2"
-UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
+POSTFILTER_FAMILIES = ("postfilter-residual-avx2", "postfilter-residual-avx2-pairs")
+UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES, *POSTFILTER_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
     "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto", "avx2-soa"),
@@ -40,7 +40,6 @@ FAMILIES = {
     "phi-hoist": ("scalar",),
     **{family: ("baseline",) for family in UBSAN_FAMILIES},
     **{family: ("baseline",) for family in DECODER_BATCH_FAMILIES},
-    POSTFILTER_FAMILY: ("baseline",),
 }
 VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -180,7 +179,7 @@ class MatrixRun:
         ]
         self.save()
 
-    def validate(self, kind, modes, ref):
+    def validate(self, kind, modes, ref, ref_states=None):
         approximate = is_approximate(kind)
         self.compile(f"build-{kind}", f"lab-{kind}", f"codec-trace-{kind}")
         trace = self.output / "trial.trace"
@@ -200,12 +199,21 @@ class MatrixRun:
         if "avx2-soa" in modes:
             self.run(f"selftest-{kind}-avx2-soa", self.executable(f"lab-{kind}"), "--selftest-mode", "avx2-soa")
         for mode in modes:
-            trace_log = self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
+            state_args = (self.output / "trial-decoder.states",) if ref_states is not None else ()
+            trace_log = self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace,
+                                 *state_args)
             data = trace.read_bytes()
             passed = data == ref
             result = {"passed": passed and not approximate, "sha256": digest(data), "trace_frames": trace_counts(data),
                       "runner_sha256": runner_sha256}
-            if kind.startswith("decoder-batch-"):
+            if state_args:
+                states = state_args[0].read_bytes()
+                result["decoder_state_sha256"] = digest(states)
+                result["decoder_state_bytes"] = len(states)
+                if states != ref_states:
+                    raise RuntimeError(f"{kind}/{mode} failed decoder state comparison")
+                state_args[0].unlink()
+            if kind.startswith(("decoder-batch-", "postfilter-residual-avx2-pairs-")):
                 output = trace_log.read_text(encoding="utf-8")
                 for key, label in (("decoder_full_batches", "full decoder batches"),
                                    ("decoder_avx2_batches", "decoder AVX2 batches"),
@@ -216,7 +224,7 @@ class MatrixRun:
                     raise RuntimeError(f"{kind}/{mode} did not exercise a full decoder batch")
                 if result["decoder_states_checked"] != sum(result["trace_frames"].values()):
                     raise RuntimeError(f"{kind}/{mode} did not compare decoder state for every frame")
-                if kind.startswith("decoder-batch-avx2-"):
+                if kind.startswith(("decoder-batch-avx2-", "postfilter-residual-avx2-pairs-")):
                     result["decoder_simd_executed"] = result["decoder_avx2_batches"] > 0
                 if kind.startswith("decoder-batch-avx2-persistent-"):
                     hits = re.search(r"decoder cached history hits: (\d+)", output)
@@ -226,7 +234,7 @@ class MatrixRun:
             if kind.startswith("pitch-parallel-"):
                 variant = re.fullmatch(r"pitch-parallel-(.+?)-(?:o3|lto|native-lto|pgo-lto)", kind)
                 result["pitch_simd_executed"] = variant[1] in self.manifest["pitch_kernels"]
-            if kind.startswith(f"{POSTFILTER_FAMILY}-"):
+            if kind.startswith("postfilter-residual-") and "decoder_simd_executed" not in result:
                 result["decoder_simd_executed"] = self.manifest["runtime_avx2"]
             if approximate:
                 payload_changes = pcm_changes = 0
@@ -281,7 +289,7 @@ class MatrixRun:
                     reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "lto", "native-lto", "pgo-lto"):
                     reason = "Pitch Candidate Parallel supports O3, LTO, Native+LTO and PGO+LTO"
-                elif family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY) and variant not in ("o3", "lto", "native-lto"):
+                elif family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES) and variant not in ("o3", "lto", "native-lto"):
                     reason = "Decoder batch experiments support O3, LTO and Native+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
@@ -299,10 +307,19 @@ class MatrixRun:
                     entries.append((kind, active, variant.startswith("pgo")))
 
         reference = self.output / "baseline.trace"
-        self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference)
+        has_postfilter = any(kind.startswith("postfilter-residual-") for kind, _, _ in entries)
+        state_args = (self.output / "baseline-decoder.states",) if has_postfilter else ()
+        self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference, *state_args)
         ref = reference.read_bytes()
         self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
-        if any(kind.startswith(f"{POSTFILTER_FAMILY}-") for kind, _, _ in entries):
+        ref_states = None
+        if has_postfilter:
+            ref_states = state_args[0].read_bytes()
+            if not ref_states:
+                raise RuntimeError("Reference trace did not write decoder states")
+            self.manifest["reference"].update(decoder_state_sha256=digest(ref_states),
+                                              decoder_state_bytes=len(ref_states))
+            state_args[0].unlink()
             self.compile("build-postfilter-residual-test", "postfilter-residual-test")
             self.run("test-postfilter-residual", self.executable("postfilter-residual-test"))
         if any(is_approximate(kind) for kind, _, _ in entries):
@@ -326,7 +343,8 @@ class MatrixRun:
                                                 if line.startswith("PASS ")]
         for kind, modes, pgo in entries:
             if not pgo:
-                self.validate(kind, modes, ref)
+                states = ref_states if kind.startswith(("baseline-", "fixed-wrap-", "postfilter-residual-")) else None
+                self.validate(kind, modes, ref, states)
 
         pgo_entries = [(kind, modes) for kind, modes, pgo in entries if pgo]
         if pgo_entries:

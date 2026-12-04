@@ -1,6 +1,9 @@
 extern "C" {
 #include <bcg729/encoder.h>
 #include <bcg729/decoder.h>
+#ifdef LAB_DECODER_BATCH
+#include "decoder_batch.h"
+#endif
 }
 #include "luminor_runtime.h"
 #include "cpu.hpp"
@@ -100,7 +103,7 @@ struct Config {
  int channel_offset=0,channel_stride=1;
  int64_t sync_start_ns=0;
  std::string backend="baseline",mode="realtime",law="pcma",traffic="staggered",
-             audio="synthetic",wav,direction="both",affinity="none",cpus,
+             audio="synthetic",wav,decode_input,export_decode_input,direction="both",affinity="none",cpus,
              pipeline="full",timer="native";
  bool telemetry=true,checksum=true,private_corpus=false,wav_spread=false;
 };
@@ -121,6 +124,11 @@ static Corpus corpus(const Config& c){
  const bool prepare_pcm=c.pipeline=="codec"||c.pipeline=="channel";
  if(prepare_pcm)result.prepared_pcm.resize(streams);
  auto wav=c.audio=="wav"?read_wav(c.wav):std::vector<int16_t>{};
+ std::ifstream frozen;
+ if(!c.decode_input.empty()){
+  frozen.open(c.decode_input,std::ios::binary);
+  if(!frozen)throw std::runtime_error("Cannot open frozen G.729 decode input");
+ }
  const size_t wav_frames=wav.size()/80;
  const bool pcma=c.law=="pcma";
  for(int s=0;s<streams;s++){
@@ -143,13 +151,29 @@ static Corpus corpus(const Config& c){
     result.fingerprint=mix(result.fingerprint,code);
     if(prepare_pcm)result.prepared_pcm[s][f][i]=pcma?unalaw(code):unulaw(code);
    }
-   uint8_t n=0;
-   bcg729Encoder(enc.get(),b.data(),input.b.data(),&n);
-   if(n!=10)throw std::runtime_error("Unexpected G729 frame length");
+   if(frozen.is_open()){
+    if(!frozen.read(reinterpret_cast<char*>(input.b.data()),input.b.size()))
+     throw std::runtime_error("Truncated frozen G.729 decode input");
+   }else{
+    uint8_t n=0;
+    bcg729Encoder(enc.get(),b.data(),input.b.data(),&n);
+    if(n!=10)throw std::runtime_error("Unexpected G729 frame length");
+   }
    for(auto byte:input.b)result.fingerprint=mix(result.fingerprint,byte);
   }
  }
+ if(frozen.is_open()&&frozen.peek()!=std::ifstream::traits_type::eof())
+  throw std::runtime_error("Trailing bytes in frozen G.729 decode input");
  return result;
+}
+
+static void export_decode_input(const std::string& path,const Corpus& source){
+ std::ofstream output(path,std::ios::binary);
+ output.exceptions(std::ios::badbit|std::ios::failbit);
+ for(const auto& stream:source.encoded)
+  for(const auto& packet:stream)
+   output.write(reinterpret_cast<const char*>(packet.b.data()),packet.b.size());
+ output.close();
 }
 struct Channel {
  Enc enc;
@@ -161,6 +185,20 @@ struct Channel {
  explicit Channel(int i,bool codec=true):enc(codec?initBcg729EncoderChannel(0):nullptr,closeBcg729EncoderChannel),
   dec(codec?initBcg729DecoderChannel():nullptr,closeBcg729DecoderChannel),stream(i%12),offset((i*37)%400){}
 };
+#ifdef LAB_DECODER_PERSISTENT
+struct DecodeGroup {
+ std::vector<Channel*> channels;
+ std::array<PCM,LUM_DECODE_BATCH_WIDTH> decoded;
+ std::array<LumDecodeLane,LUM_DECODE_BATCH_WIDTH> lanes{};
+ LumDecodeHistory history{};
+
+ DecodeGroup(std::vector<Channel*>::const_iterator begin,std::vector<Channel*>::const_iterator end)
+     :channels(begin,end){
+  for(size_t i=0;i<channels.size();i++)
+   lanes[i]={channels[i]->dec.get(),nullptr,decoded[i].data()};
+ }
+};
+#endif
 static unsigned engine_flags(const std::string& name){
  if(name=="avx2-pitch")return LUM_PITCH;
  if(name=="avx2-fixed")return LUM_FIXED;
@@ -284,6 +322,12 @@ struct Stats {
  Clock::time_point first_group{},last_completion{};
  Hist hist{},queue_hist{},service_hist{},wake_hist{};
  std::array<uint64_t,17> batch_hist{};
+#ifdef LAB_DECODER_BATCH
+ uint64_t decoder_batches=0,decoder_full_batches=0;
+#endif
+#ifdef LAB_DECODER_PERSISTENT
+ uint64_t decoder_cached_history_hits=0;
+#endif
  LumProfile profile{};
 };
 struct alignas(64) Live {std::atomic<uint64_t> frames{0},packets{0},late{0};};
@@ -366,6 +410,22 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  std::vector<std::vector<Channel*>> buckets(phases);for(size_t i=0;i<ch.size();i++)buckets[i%phases].push_back(&ch[i]);
  std::vector<Channel*> group;group.reserve(16);int bs=is_multi(c.backend)?c.batch:1;
  bool rt=c.mode=="realtime",forward=c.direction!="decode",reverse=c.direction!="encode";
+#ifdef LAB_DECODER_BATCH
+ if(reverse&&!scheduler)bs=std::min(c.batch, static_cast<int>(LUM_DECODE_BATCH_WIDTH));
+#endif
+#ifdef LAB_DECODER_PERSISTENT
+ std::vector<std::vector<DecodeGroup>> decode_groups(phases);
+ if(reverse&&!scheduler){
+  for(int phase=0;phase<phases;phase++){
+   const auto& bucket=buckets[phase];
+   auto& groups=decode_groups[phase];
+   // Each group's lane output pointers refer to storage in the group itself.
+   groups.reserve((bucket.size()+bs-1)/bs);
+   for(size_t off=0;off<bucket.size();off+=bs)
+    groups.emplace_back(bucket.begin()+off,bucket.begin()+std::min(bucket.size(),off+bs));
+  }
+ }
+#endif
 #ifdef LAB_CANDIDATE
  const bool use_soa=c.backend=="avx2-soa"&&forward&&!scheduler;
  std::vector<std::vector<SoaGroup>> soa_groups;
@@ -433,10 +493,15 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
 #ifdef LAB_CANDIDATE
     SoaGroup* soa=use_soa?&soa_groups[phase][off/bs]:nullptr;
     if(!soa)
+#elif defined(LAB_DECODER_PERSISTENT)
+    DecodeGroup* persistent=reverse&&!scheduler?&decode_groups[phase][off/bs]:nullptr;
+    if(!persistent)
 #endif
     {LUM_SCOPE(P_SCHED);group.clear();for(int i=0;i<n;i++)group.push_back(bucket[off+i]);}
 #ifdef LAB_CANDIDATE
     const auto& channels=soa?soa->channels:group;
+#elif defined(LAB_DECODER_PERSISTENT)
+    const auto& channels=persistent?persistent->channels:group;
 #else
     const auto& channels=group;
 #endif
@@ -455,13 +520,48 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
         if(c.pipeline=="full"){LUM_SCOPE(P_G711_IN);for(int k=0;k<80;k++)x->pcm[k]=decode711(a.a[k]);}
         else x->pcm=d.prepared_pcm[x->stream][x->offset];
        }
+#ifndef LAB_DECODER_BATCH
        if(reverse){
         PCM pcm;
         {LUM_SCOPE(P_DECODE);bcg729Decoder(x->dec.get(),a.b.data(),10,0,0,0,pcm.data());}
         if(c.pipeline=="full"){LUM_SCOPE(P_G711_OUT);for(int k=0;k<80;k++)x->out711[k]=encode711(pcm[k]);}
         else x->out711[0]=static_cast<uint8_t>(pcm[0]);
        }
+#endif
       }
+#ifdef LAB_DECODER_BATCH
+      if(reverse){
+#ifdef LAB_DECODER_PERSISTENT
+       for(int i=0;i<n;i++){
+        const auto*channel=channels[i];
+        persistent->lanes[i].payload=d.encoded[channel->stream][channel->offset].b.data();
+       }
+       const int hit=lum_decode_active_batch_cached(persistent->lanes.data(),n,&persistent->history);
+       if(record)st.decoder_cached_history_hits+=hit;
+       const auto& decoded=persistent->decoded;
+#else
+       std::array<PCM, LUM_DECODE_BATCH_WIDTH> decoded;
+       std::array<LumDecodeLane, LUM_DECODE_BATCH_WIDTH> lanes;
+       for(int i=0;i<n;i++){
+        auto*channel=channels[i];
+        const auto& input=d.encoded[channel->stream][channel->offset];
+        lanes[i]={channel->dec.get(),input.b.data(),decoded[i].data()};
+       }
+       lum_decode_active_batch(lanes.data(),n);
+#endif
+       if(record){
+        ++st.decoder_batches;
+        st.decoder_full_batches+=(n==LUM_DECODE_BATCH_WIDTH);
+       }
+       if(c.pipeline=="full"){
+        LUM_SCOPE(P_G711_OUT);
+        for(int i=0;i<n;i++)
+         for(int k=0;k<80;k++)channels[i]->out711[k]=encode711(decoded[i][k]);
+       }else{
+        for(int i=0;i<n;i++)channels[i]->out711[0]=static_cast<uint8_t>(decoded[i][0]);
+       }
+      }
+#endif
       if(forward){
 #ifdef LAB_CANDIDATE
        if(soa)soa->encode();else
@@ -530,6 +630,8 @@ static Config parse(int argc,char**argv){
   else if(k=="--traffic")c.traffic=v;
   else if(k=="--audio")c.audio=v;
   else if(k=="--wav")c.wav=v;
+  else if(k=="--decode-input")c.decode_input=v;
+  else if(k=="--export-decode-input")c.export_decode_input=v;
   else if(k=="--wav-spread")c.wav_spread=flag();
   else if(k=="--direction")c.direction=v;
   else if(k=="--affinity")c.affinity=v=="1"?"logical":v=="0"?"none":v;
@@ -566,6 +668,10 @@ static Config parse(int argc,char**argv){
   throw std::runtime_error("Codec control requires an uninstrumented binary");
 #endif
  }
+ if((!c.decode_input.empty()||!c.export_decode_input.empty())&&c.pipeline=="scheduler")
+  throw std::runtime_error("Scheduler-only runs do not consume a codec corpus");
+ if(!c.decode_input.empty()&&!c.export_decode_input.empty())
+  throw std::runtime_error("Choose either import or export of frozen decode input");
  return c;
 }
 
@@ -574,6 +680,12 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
  for(const auto& x:stats){
   s.enc+=x.enc;s.dec+=x.dec;s.packets+=x.packets;s.late+=x.late;s.expected+=x.expected;
   s.batches+=x.batches;s.lanes+=x.lanes;s.cpu+=x.cpu;s.hash^=x.hash;
+#ifdef LAB_DECODER_BATCH
+  s.decoder_batches+=x.decoder_batches;s.decoder_full_batches+=x.decoder_full_batches;
+#endif
+#ifdef LAB_DECODER_PERSISTENT
+  s.decoder_cached_history_hits+=x.decoder_cached_history_hits;
+#endif
   s.drain_packets+=x.drain_packets;s.max_ms=std::max(s.max_ms,x.max_ms);s.wakes+=x.wakes;
   s.timer_fallbacks+=x.timer_fallbacks;
   s.last_completion=std::max(s.last_completion,x.last_completion);
@@ -618,6 +730,12 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"measurement_start_ns\":"<<monotonic_ns(measured)
   <<",\"measurement_end_ns\":"<<monotonic_ns(completed)
   <<",\"batch_mean\":"<<(s.batches?double(s.lanes)/s.batches:0)
+#ifdef LAB_DECODER_BATCH
+  <<",\"decoder_batches\":"<<s.decoder_batches<<",\"decoder_full_batches\":"<<s.decoder_full_batches
+#endif
+#ifdef LAB_DECODER_PERSISTENT
+  <<",\"decoder_cached_history_hits\":"<<s.decoder_cached_history_hits
+#endif
   <<",\"checksum\":";
  if(c.checksum&&!scheduler)std::cout<<"\""<<std::hex<<s.hash<<std::dec<<"\"";
  else std::cout<<"null";
@@ -685,6 +803,10 @@ int main(int argc,char**argv){
    throw std::runtime_error("Affinity policy provides fewer CPUs than workers");
   std::cout<<"{\"type\":\"phase\",\"message\":\"Preparando corpus e contextos fora da medicao\"}"<<std::endl;
   auto d=c.pipeline=="scheduler"?Corpus{}:corpus(c);
+  if(!c.export_decode_input.empty()){
+   export_decode_input(c.export_decode_input,d);
+   return 0;
+  }
   std::vector<Stats> stats(c.workers);
   std::vector<Live> lives(c.workers);
   std::vector<std::thread> threads;

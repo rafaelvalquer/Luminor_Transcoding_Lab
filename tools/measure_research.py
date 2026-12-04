@@ -12,9 +12,11 @@ import subprocess
 import uuid
 
 if __package__:
-    from .compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
+    from .compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
+                                  POSTFILTER_FAMILY, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
 else:
-    from compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
+    from compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
+                                 POSTFILTER_FAMILY, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -122,8 +124,12 @@ def cases(group, machine):
         pitch_lto = [f'{family}-native-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_portable = [f'{family}-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
+        decoder_variants = (('o3', 'baseline-o3'), ('lto', 'baseline-lto-control'),
+                            ('native-lto', 'baseline-native-lto'))
+        decoder_cases = [f'{family}-{variant}' for family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY)
+                         for variant, _ in decoder_variants]
         pairs.update({case: (f'lab-{case}', 'baseline') for case in
-                      pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo})
+                      pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -138,7 +144,7 @@ def cases(group, machine):
                 + [('pitch-static-native-lto', case) for case in pitch_lto]
                 + [('baseline-o3', f'baseline-{variant}') for variant in
                    ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
-                + [('baseline-native-lto', case) for case in pitch_lto]
+                + [('baseline-native-lto', case) for case in pitch_lto + pulse_cases]
                 + [(control, case) for control in ('baseline-lto-control', 'fixed-wrap-lto')
                    for case in pitch_portable]
                 + [('baseline-lto-control', 'fixed-wrap-lto'),
@@ -151,8 +157,17 @@ def cases(group, machine):
                    for left, right in (('avx2', 'fused'), ('fused', 'direct'), ('fused', 'sparse'),
                                        ('fused', 'first'), ('fused', 'compact'), ('fused', 'indexed'),
                                        ('compact', 'indexed'), ('fused', 'target'), ('fused', 'indexed-target'),
-                                       ('indexed', 'indexed-target'), ('target', 'indexed-target'))]
-                + [('baseline-pgo-lto', case) for case in pitch_pgo])
+                                       ('indexed', 'indexed-target'), ('target', 'indexed-target'),
+                                       ('fused', 'bounded'))]
+                + [('baseline-pgo-lto', case) for case in pitch_pgo]
+                + [(control, f'{family}-{variant}') for variant, control in decoder_variants
+                   for family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY)]
+                + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
+                   for variant, _ in decoder_variants]
+                + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')
+                   for variant, _ in decoder_variants]
+                + [(f'decoder-batch-avx2-pairs-{variant}', f'decoder-batch-avx2-persistent-{variant}')
+                   for variant, _ in decoder_variants])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
                'smt-fixed-total': {'calls': 200, 'workers': 2, 'affinity': 'smt'},
@@ -178,6 +193,8 @@ def main():
     parser.add_argument('--wav', type=lambda value: Path(value).resolve(),
                         help='PCM16 mono 8 kHz evaluation input')
     parser.add_argument('--wav-spread', action='store_true', help='distribute stream starts over the WAV')
+    parser.add_argument('--decode-input', type=Path, help='use a fixed packed G.729 corpus for all engines')
+    parser.add_argument('--characterize-approximate', action='store_true', help='explicitly time approximate encoder cases')
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--matrix-workers', type=int, choices=(1, 2), help='override the compiler matrix placement')
@@ -201,6 +218,21 @@ def main():
 
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
     configs, contrasts = cases(args.group, machine)
+    variants = {'o3': 'baseline-o3', 'lto': 'baseline-lto-control', 'native-lto': 'baseline-native-lto'}
+    approximate = {f'{family}-{variant}': control for family in APPROXIMATE_FAMILIES
+                   for variant, control in variants.items() if f'{family}-{variant}' in (args.case or ())}
+    if approximate:
+        if args.group != 'compiler' or not args.characterize_approximate or not args.decode_input:
+            parser.error('Approximate compiler cases require --characterize-approximate and --decode-input')
+        if args.direction not in ('encode', 'both'):
+            parser.error('Approximate encoders require --direction encode or both')
+        configs.update({name: {'binary': f'lab-{name}', 'backend': 'baseline'} for name in approximate})
+        contrasts.extend((control, name) for name, control in approximate.items())
+    decoder_prefixes = ('decoder-batch-', POSTFILTER_FAMILY + '-')
+    if args.group == 'compiler' and args.direction not in ('decode', 'both'):
+        if any(name.startswith(decoder_prefixes) for name in args.case or ()):
+            parser.error('decoder comparisons require --direction decode or both')
+        configs = {name: conf for name, conf in configs.items() if not name.startswith(decoder_prefixes)}
     if args.group == 'soa':
         configs['baseline']['binary'] = args.soa_control
     if args.case:
@@ -215,6 +247,8 @@ def main():
          {'avx512f', 'avx512bw', 'avx512vl'} <= instructions))}
     if not machine['avx2']:
         unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-'))
+        unavailable_isa.update(name for name in configs if name.startswith('decoder-batch-avx2-'))
+        unavailable_isa.update(name for name in configs if name.startswith(POSTFILTER_FAMILY + '-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -234,10 +268,14 @@ def main():
                 **provenance,
                 'skipped': sorted(configs.keys() - available.keys()),
                 'unavailable_isa': sorted(unavailable_isa),
+                'approximate_cases': sorted(approximate),
                 'binaries': {exe: digest(binary(exe)) for exe in
                              sorted({v.get('binary', 'lab-baseline') for v in available.values()})}}
     if args.wav:
         manifest['dataset'] = {'path': str(args.wav), 'sha256': digest(args.wav)}
+    if args.decode_input:
+        args.decode_input = args.decode_input.resolve(strict=True)
+        manifest['decode_input'] = {'path': str(args.decode_input), 'sha256': digest(args.decode_input)}
     cache = args.build_dir / 'CMakeCache.txt'
     if cache.is_file():
         manifest['cmake'] = {line.split('=', 1)[0]: line.split('=', 1)[1]
@@ -254,6 +292,7 @@ def main():
         counters = ('cpu_percent_workers', 'expected_packets', 'wake_p99_ms', 'queue_p99_ms',
                     'service_p99_ms', 'p99_ms', 'p999_ms', 'max_ms', 'late', 'missing', 'timer_fallbacks')
     out_csv = directory / 'metrics.csv'
+    frozen_fingerprint = None
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
         writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
@@ -267,6 +306,8 @@ def main():
                     config.update(audio='wav', wav=str(args.wav))
                     if args.wav_spread:
                         config['wav_spread'] = True
+                if args.decode_input:
+                    config['decode_input'] = str(args.decode_input)
                 config.update(available[name])
                 if args.direction:
                     config['direction'] = args.direction
@@ -284,6 +325,16 @@ def main():
                 process.check_returncode()
                 events = [json.loads(line) for line in process.stdout.splitlines()]
                 metrics = next(event for event in events if event.pop('type', None) == 'result')
+                if args.decode_input:
+                    fingerprint = metrics.get('corpus_fnv1a64')
+                    if frozen_fingerprint is None:
+                        frozen_fingerprint = fingerprint
+                    if not fingerprint or fingerprint != frozen_fingerprint:
+                        raise RuntimeError(f'{trial_id}: frozen decode corpus fingerprint differs')
+                if name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
+                    raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
+                if name.startswith('decoder-batch-avx2-persistent-') and not metrics.get('decoder_cached_history_hits'):
+                    raise RuntimeError(f'{trial_id}: no decoder history was reused between batches')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):
                     raise RuntimeError(f"{trial_id}: {config['affinity']} affinity could not be applied")
@@ -297,6 +348,8 @@ def main():
                           'metrics': metrics, 'commit': manifest['commit'], 'build_sha256': manifest['binaries'][exe]}
                 if args.wav:
                     record['dataset_sha256'] = manifest['dataset']['sha256']
+                if name in approximate:
+                    record['validation'] = 'approximate-characterized'
                 (directory / (trial_id + '.json')).write_text(json.dumps(record, indent=2), encoding='utf-8')
                 records.setdefault(name, []).append(metrics)
                 writer.writerow((name, rep, config['calls'], config['workers'], *(metrics[k] for k in counters)))

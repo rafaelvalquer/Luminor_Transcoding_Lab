@@ -21,12 +21,15 @@ ROOT = Path(__file__).resolve().parents[1]
 PULSE_PAIRS_FAMILIES = (
     "pulse-pairs-avx2", "pulse-pairs-fused", "pulse-pairs-direct", "pulse-pairs-sparse",
     "pulse-pairs-first", "pulse-pairs-compact", "pulse-pairs-indexed", "pulse-pairs-target",
-    "pulse-pairs-indexed-target",
+    "pulse-pairs-indexed-target", "pulse-pairs-bounded",
 )
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
 APPROXIMATE_FAMILIES = ("fixed-g1-rcm",)
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES, *APPROXIMATE_FAMILIES)
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
+DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
+                          "decoder-batch-avx2-persistent")
+POSTFILTER_FAMILY = "postfilter-residual-avx2"
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
@@ -36,6 +39,8 @@ FAMILIES = {
     "combined-static": ("avx2-combined",),
     "phi-hoist": ("scalar",),
     **{family: ("baseline",) for family in UBSAN_FAMILIES},
+    **{family: ("baseline",) for family in DECODER_BATCH_FAMILIES},
+    POSTFILTER_FAMILY: ("baseline",),
 }
 VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -195,14 +200,34 @@ class MatrixRun:
         if "avx2-soa" in modes:
             self.run(f"selftest-{kind}-avx2-soa", self.executable(f"lab-{kind}"), "--selftest-mode", "avx2-soa")
         for mode in modes:
-            self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
+            trace_log = self.run(f"trace-{kind}-{mode}", self.executable(f"codec-trace-{kind}"), mode, trace)
             data = trace.read_bytes()
             passed = data == ref
             result = {"passed": passed and not approximate, "sha256": digest(data), "trace_frames": trace_counts(data),
                       "runner_sha256": runner_sha256}
+            if kind.startswith("decoder-batch-"):
+                output = trace_log.read_text(encoding="utf-8")
+                for key, label in (("decoder_full_batches", "full decoder batches"),
+                                   ("decoder_avx2_batches", "decoder AVX2 batches"),
+                                   ("decoder_states_checked", "decoder states checked")):
+                    count = re.search(rf"{label}: (\d+)", output)
+                    result[key] = int(count[1]) if count else 0
+                if not result["decoder_full_batches"]:
+                    raise RuntimeError(f"{kind}/{mode} did not exercise a full decoder batch")
+                if result["decoder_states_checked"] != sum(result["trace_frames"].values()):
+                    raise RuntimeError(f"{kind}/{mode} did not compare decoder state for every frame")
+                if kind.startswith("decoder-batch-avx2-"):
+                    result["decoder_simd_executed"] = result["decoder_avx2_batches"] > 0
+                if kind.startswith("decoder-batch-avx2-persistent-"):
+                    hits = re.search(r"decoder cached history hits: (\d+)", output)
+                    result["decoder_cached_history_hits"] = int(hits[1]) if hits else 0
+                    if result["decoder_simd_executed"] and not result["decoder_cached_history_hits"]:
+                        raise RuntimeError(f"{kind}/{mode} did not reuse history across frames")
             if kind.startswith("pitch-parallel-"):
                 variant = re.fullmatch(r"pitch-parallel-(.+?)-(?:o3|lto|native-lto|pgo-lto)", kind)
                 result["pitch_simd_executed"] = variant[1] in self.manifest["pitch_kernels"]
+            if kind.startswith(f"{POSTFILTER_FAMILY}-"):
+                result["decoder_simd_executed"] = self.manifest["runtime_avx2"]
             if approximate:
                 payload_changes = pcm_changes = 0
                 for (old_payload, old_pcm), (new_payload, new_pcm) in zip(trace_frames(ref), trace_frames(data), strict=True):
@@ -241,6 +266,7 @@ class MatrixRun:
         self.compile("build-reference", "codec-trace-baseline")
         capabilities = self.run("capabilities", self.executable("codec-trace-baseline"), "--capabilities")
         avx2 = capabilities.read_text(encoding="utf-8").strip() == "avx2"
+        self.manifest["runtime_avx2"] = avx2
         requested_modes = set(self.args.backend or FAMILIES["candidate"])
         entries = []
         for family in dict.fromkeys(self.args.family or ["baseline", "candidate"]):
@@ -255,6 +281,8 @@ class MatrixRun:
                     reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "lto", "native-lto", "pgo-lto"):
                     reason = "Pitch Candidate Parallel supports O3, LTO, Native+LTO and PGO+LTO"
+                elif family in (*DECODER_BATCH_FAMILIES, POSTFILTER_FAMILY) and variant not in ("o3", "lto", "native-lto"):
+                    reason = "Decoder batch experiments support O3, LTO and Native+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
                 elif variant.endswith("lto") and support["ipo"] not in ("ON", "TRUE", "YES", "1"):
@@ -274,6 +302,9 @@ class MatrixRun:
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference)
         ref = reference.read_bytes()
         self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
+        if any(kind.startswith(f"{POSTFILTER_FAMILY}-") for kind, _, _ in entries):
+            self.compile("build-postfilter-residual-test", "postfilter-residual-test")
+            self.run("test-postfilter-residual", self.executable("postfilter-residual-test"))
         if any(is_approximate(kind) for kind, _, _ in entries):
             self.compile("build-fixed-g1-rcm-edges", "fixed-g1-rcm-test")
             self.run("test-fixed-g1-rcm-edges", self.executable("fixed-g1-rcm-test"))

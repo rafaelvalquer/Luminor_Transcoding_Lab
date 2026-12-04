@@ -181,6 +181,10 @@ def validate_plan(path, allowed_targets):
 
 
 def run_matrix(args, source, output, cc, cxx, env):
+    decoder_prefixes = ("decoder-batch-", "postfilter-residual-avx2")
+    if (args.matrix_benchmark and args.family and all(f.startswith(decoder_prefixes) for f in args.family)
+            and not set(args.matrix_direction or ()).intersection({"decode", "both"})):
+        raise ValueError("Decoder-only benchmarks require --matrix-direction decode or both")
     work = source / "build" / "compiler-matrix"
     flags = ["--work-dir", str(work), "--jobs", str(args.jobs), "--cc", cc, "--cxx", cxx,
              "--train-seconds", str(args.train_seconds)]
@@ -215,7 +219,8 @@ def run_matrix(args, source, output, cc, cxx, env):
             selected = []
             for key, result in manifest["validation"].items():
                 kind, mode = key.split("/", 1)
-                if not result.get("passed") or mode != "baseline" or not result.get("pitch_simd_executed", True):
+                if (not result.get("passed") or mode != "baseline" or not result.get("pitch_simd_executed", True)
+                        or not result.get("decoder_simd_executed", True)):
                     continue
                 if kind == "baseline-native" or kind == "baseline-lto":
                     kind += "-control"
@@ -223,21 +228,26 @@ def run_matrix(args, source, output, cc, cxx, env):
                     selected.append(kind)
             if not selected:
                 raise ValueError("No validated builds match the paired compiler benchmark")
-            for case in selected:
-                command.extend(["--case", case])
+            def command_for(direction):
+                cases = [case for case in selected
+                         if direction in {"decode", "both"} or not case.startswith(decoder_prefixes)]
+                if not cases:
+                    raise ValueError(f"No validated builds match the {direction} benchmark")
+                return [*command, *(part for case in cases for part in ("--case", case))]
+
             if args.matrix_workers:
                 for workers in dict.fromkeys(args.matrix_workers):
                     for direction in dict.fromkeys(args.matrix_direction or ["encode"]):
                         placement = f"{workers}w-{direction}"
-                        record([*command, "--matrix-workers", str(workers), "--direction", direction,
+                        record([*command_for(direction), "--matrix-workers", str(workers), "--direction", direction,
                                 "--output", str(output / placement)],
                                output / f"matrix-benchmark-{placement}.log", env=env)
             elif args.matrix_direction:
                 for direction in dict.fromkeys(args.matrix_direction):
-                    record([*command, "--direction", direction, "--output", str(output / direction)],
+                    record([*command_for(direction), "--direction", direction, "--output", str(output / direction)],
                            output / f"matrix-benchmark-{direction}.log", env=env)
             else:
-                record(command, output / "matrix-benchmark.log", env=env)
+                record(command_for("encode"), output / "matrix-benchmark.log", env=env)
     finally:
         if work.is_dir():
             artifacts = output / "matrix"

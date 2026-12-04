@@ -5,5 +5,17 @@
 | EXP-060 a EXP-066 | `main` v0.4.0, `43ead95` | Pesquisa v0.4 | [Phi, correlação alvo–impulso e voz](../V04_RESULTS.md) |
 | EXP-067 | `rnd/exp-067-decoder-synthesis-soa-avx2`, `713edfc` até `1355a95` | Autoria histórica no Git. Revisão do kernel e das evidências na v0.6 | [Síntese LPC de oito canais](../experiments/EXP-067-decoder-synthesis-soa-avx2.md). Resultado inicial de microkernel |
 | EXP-068 | `rnd/exp-067-decoder-synthesis-soa-avx2`, `fca5fed` | Autoria histórica no Git. Revisão das evidências na v0.6 | [Prefixos Phi densos](../experiments/EXP-068-phi-prefix-avx2-triage.md). Regressão registrada |
+| EXP-069 | `codex/v06-integration`, binários de `2b76a1e` | Orquestração e auditoria de capacidade | [Confirmação prolongada no Xeon](../experiments/EXP-069-xeon-fused-confirmation.md). Ganho de throughput confirmado com um worker e com SMT |
+| EXP-070 | `codex/v06-integration`, build em `fe83a9a` | Compilação e análise pareada | [B0, B1 e Indexed Target no Ryzen](../experiments/EXP-070-ryzen-v04-controls.md). Ganho de 2,45% contra Native+LTO no bidirecional curto |
+| EXP-071 | `codex/v06-integration`, núcleo em `fd745e5` | Decoder, auditoria independente e medição | [Síntese em lote no decoder completo](../experiments/EXP-071-decoder-batched-synthesis.md). Ganho de 7,16% com lotes cheios no decode portátil. Bidirecional inconclusivo |
+| EXP-072 | `e98d1b9` | Matemática e qualidade | [Fixed-G1-RCM N=4](../experiments/EXP-072-fixed-g1-rcm-n4.md). Interoperabilidade testada, triagem perceptual pendente |
+| EXP-073 | `944aa1c` | Matemática e benchmark | [Poda exata de linhas](../experiments/EXP-073-exact-pulse-row-bounds.md). Pruning medido e custo superior a Fused no Xeon |
+| EXP-074 | `codex/v06-integration`, binários de `2b76a1e` | Tempo real e auditoria dos dados | [Confirmação de prazos Xeon](../experiments/EXP-074-xeon-realtime-confirmation.md). Capacidade ainda indeterminada |
+| EXP-075 | `codex/v06-integration` | Microarquitetura e decoder | [Síntese de pares de taps AVX2](../experiments/EXP-075-decoder-synthesis-pairs.md). Economia de 8,70% no decoder contra Native+LTO |
+| EXP-076 | `codex/v04-confirmation`, build a partir de `43ead95` | Compilação, metodologia | [Indexed Target no Xeon](../experiments/EXP-076-xeon-indexed-target.md). Regressão na triagem Intel |
+| EXP-077 | Binários congelados do EXP-069 | Tempo real e microarquitetura | [Prioridade e temporizador no Xeon](../experiments/EXP-077-xeon-jitter-policy.md). A espera adaptativa elevou CPU sem aumentar as aprovações da triagem |
+| EXP-078 | Binários Native+LTO do EXP-070 | Topologia e microarquitetura | [CCD e SMT no Ryzen](../experiments/EXP-078-ryzen-ccd-smt.md). Ganho agregado de 15,93% do candidato ao ir de 16 a 32 workers |
+| EXP-079 | `codex/v06-integration` | Estado SoA e microarquitetura | [Histórico de síntese persistente](../experiments/EXP-079-decoder-persistent-history.md). Trace e Annex A passaram. Throughput em execução |
+| EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

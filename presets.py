@@ -4,6 +4,16 @@ BASE={'calls':200,'workers':1,'seconds':30,'warmup':5,'ptime':20,'batch':8,'seed
 CORE=['baseline','scalar','avx2-single','avx2-multi','avx2-lpc-fast','avx2-multi-fast','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
 BATCH=['baseline','avx2-multi','avx2-multi-fast','avx2-combined-multi','avx2-auto']
 SHORT=['baseline','scalar','avx2-pitch','avx2-fixed','avx2-adaptive','avx2-combined','avx2-combined-multi','avx2-auto']
+RESEARCH_ENGINES = {
+ 'baseline-o3': ('baseline-o3', 'B0 · bcg729 O3', 'control'),
+ 'baseline-lto-control': ('baseline-lto', 'bcg729 LTO portátil', 'control'),
+ 'baseline-native-lto': ('baseline-native-lto', 'bcg729 Native+LTO', 'control'),
+ 'pulse-pairs-fused-lto': ('pulse-pairs-fused-lto', 'Pulse Pairs Fused', 'experimental'),
+ 'pulse-pairs-indexed-target-native-lto': ('pulse-pairs-indexed-target-native-lto', 'Indexed Target Native+LTO', 'experimental'),
+ 'pulse-pairs-bounded-lto': ('pulse-pairs-bounded-lto', 'Poda exata de linhas', 'experimental'),
+ 'decoder-batch-avx2-pairs-lto': ('decoder-batch-avx2-pairs-lto', 'Decoder AVX2 em pares', 'experimental'),
+ 'decoder-batch-avx2-persistent-lto': ('decoder-batch-avx2-persistent-lto', 'Decoder AVX2 com histórico persistente', 'experimental'),
+}
 def preset(id,name,description,engines,**kwargs):
  c={**BASE,**kwargs,'engines':engines}; c['max_calls']=kwargs.get('max_calls',c['calls']);return {'id':id,'name':name,'description':description,'config':c}
 PRESETS=[
@@ -18,6 +28,11 @@ PRESETS=[
  preset('profile-encode','09 · Profiling interno encoder','Execução instrumentada, separada dos benchmarks de capacidade.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],profile=True,seconds=10,warmup=2,repeat=1),
  preset('profile-both','10 · Profiling bidirecional','Divide custo por função em ambos os sentidos.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],profile=True,direction='both',seconds=10,warmup=2,repeat=1),
  preset('compiler','11 · Otimizações GCC','O3 original, O2, native, no-vector, LTO e PGO (se compilado e validado).', ['baseline','baseline-o2','baseline-native','baseline-novec','baseline-lto','baseline-pgo']),
+ preset('exp-codebook','Fixed Codebook v0.6','Contraste LTO portátil do encoder.',
+        ['baseline-lto-control','pulse-pairs-fused-lto','pulse-pairs-bounded-lto'],seconds=5,warmup=2,repeat=10),
+ preset('exp-decoder','Decoder em lote v0.6','Controle LTO portátil e síntese em pares com ou sem histórico persistente.',
+        ['baseline-lto-control','decoder-batch-avx2-pairs-lto','decoder-batch-avx2-persistent-lto'],
+        direction='decode',seconds=5,warmup=2,repeat=10),
  preset('pcmu','12 · Validação PCMU','Verifica segunda lei G.711 sob carga.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],law='pcmu',direction='both'),
  preset('silence','13 · Silêncio (VAD off)','Áudio zero; processamento continua ativo.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],audio='silence',direction='both'),
  *[preset(f'cores{n}',f'14 · Escala {n} workers',f'Throughput bidirecional com {n} workers.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],workers=n,calls=200*n,direction='both') for n in (1,2,4,8,16)],
@@ -33,4 +48,5 @@ SUITES=[{'id':'quick','name':'Triagem rápida','ids':['quick','profile-encode']}
 SUITES += [
  {'id':'integrity','name':'Integridade das medições','ids':[p['id'] for p in PRESETS if p['id'].startswith('integrity-')]},
  {'id':'topology','name':'Topologia e afinidade','ids':[p['id'] for p in PRESETS if p['id'].startswith('topology-')]},
+ {'id':'v06','name':'Experimentos v0.6','ids':['exp-codebook','exp-decoder']},
 ]

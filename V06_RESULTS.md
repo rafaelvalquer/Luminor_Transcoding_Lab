@@ -13,8 +13,26 @@ Os dados v0.4 foram recuperados do pacote de evidências e da campanha AWS. O en
 
 No Xeon, o IC pareado de 95% no bidirecional foi de 3,66% a 4,33%, e a razão mediana de throughput foi 1,0434. A mediana de economia foi 3,93% nos cinco pares anteriores à queda de SSH e 4,24% nos cinco pares retomados. Os hashes de ambos os executáveis, o corpus `28edc477244318f0`, a CPU lógica 0 e a alternância de ordem foram conferidos nos dois blocos. Esses números equivalem a cerca de 404 e 421 chamadas sem pacing, respectivamente. As medições no Docker usaram rodadas de oito segundos. [Relatório v0.4](V04_RESULTS.md)
 
+Com dois workers SMT no Xeon, a fundida economizou 13,71% em codificação e 3,58% no bidirecional nos dez pares de 120 s. No Windows, Indexed Target Native+LTO economizou 2,06% em codificação e 2,45% no bidirecional ante o melhor bcg729 da grade, também Native+LTO. O contraste com LTO portátil em ambos os braços foi de 6,01% e 4,55%, respectivamente. Os ensaios Windows foram de seis segundos por braço. [Xeon, EXP-069](experiments/EXP-069-xeon-fused-confirmation.md) · [Ryzen, EXP-070](experiments/EXP-070-ryzen-v04-controls.md)
+
+No Xeon, Indexed Target LTO portátil elevou o custo de CPU em 6,79% no encoder e 8,36% no bidirecional frente ao controle LTO. A variante Fused confirmou a direção favorável nas mesmas séries de 5 s. [Xeon, EXP-076](experiments/EXP-076-xeon-indexed-target.md)
+
 ## Auditoria do EXP-067 e EXP-068
 
 Do EXP-067 foram recuperados o protótipo e os resultados publicados em EPYC. A mediana pareada recalculada da tabela é 4,742× para o filtro isolado. O EXP-068 está preservado como resultado negativo. Seus tempos correspondem a cerca de 22–23% menos matrizes por segundo, com implementação e logs ausentes no Git auditado. [Auditoria da branch](V06_BRANCH_AUDIT.md)
 
 A revisão desta etapa foi distribuída entre auditoria independente do decoder, matemática de busca e metodologia de benchmark. O histórico remoto foi preservado. A main permanece na versão 0.4.0 enquanto os experimentos seguintes são testados no worktree de integração.
+
+## Decoder inteiro e prazos
+
+No Ryzen Windows, o decoder em lote AVX2 com LTO portátil poupou 7,16% de CPU ante o controle portátil nos dez pares de decodificação. O resultado bidirecional de 0,87% [−0,20%, 3,95%] ficou inconclusivo. O microkernel com transposição reproduziu 4,15×. Os três braços produziram o mesmo trace, e os estados monitorados passaram na comparação direta. [EXP-071](experiments/EXP-071-decoder-batched-synthesis.md)
+
+No Xeon, B1 e Fused ficaram sem capacidade sustentável confirmada em três repetições de 60 s por carga. Os 36 ensaios entregaram todos os pacotes, com atrasos já na menor carga confirmada, de 40 chamadas. A alteração do limite de CPU entre 60% e 95% preserva a conclusão. [EXP-074](experiments/EXP-074-xeon-realtime-confirmation.md)
+
+No Ryzen, a síntese em pares ganhou 8,70% [6,89%, 10,35%] de CPU no decoder frente a Native+LTO e apresentou resultado bidirecional inconclusivo. A validação inclui estados, Annex A e o corpus ampliado de 28.625 quadros. [EXP-075](experiments/EXP-075-decoder-synthesis-pairs.md)
+
+No diagnóstico do Xeon com 40 chamadas, o timer adaptativo consumiu mais CPU que o nativo na mesma prioridade. Em ambas as políticas, Fused teve um ensaio com atraso em três repetições de 20 s. [EXP-077](experiments/EXP-077-xeon-jitter-policy.md)
+
+A poda exata descartou 22,07% a 25,14% das linhas nos corpora de voz. No Xeon, acrescentou 2,11% de CPU em encode e 1,82% no bidirecional frente a Fused. Fused segue como candidato no Xeon. [EXP-073](experiments/EXP-073-exact-pulse-row-bounds.md)
+
+No Ryzen, Indexed Target escalou 14,29× em 16 núcleos físicos e 16,57× com 32 workers. O piloto RTPengine confirmou a troca da biblioteca e o rollback em contêiner. O bitstream G.729 da build upstream com LTO divergiu do pacote Debian. [EXP-078](experiments/EXP-078-ryzen-ccd-smt.md) · [EXP-080](experiments/EXP-080-rtpengine-loopback-abi.md)

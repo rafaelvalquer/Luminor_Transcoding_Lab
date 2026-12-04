@@ -4,6 +4,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef LAB_DECODER_BATCH
+#include "decoder_batch.h"
+#endif
+#ifdef LUM_PULSE_BOUNDS_COUNTER
+#include <inttypes.h>
+void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned);
+#endif
+
 enum { FRAME_SAMPLES = 80, PCM_BYTES = 160, PAYLOAD_BYTES = 10 };
 
 static int encode(FILE *input, FILE *output) {
@@ -34,10 +42,29 @@ static int encode(FILE *input, FILE *output) {
 }
 
 static int decode(FILE *input, FILE *output) {
+#ifdef LAB_DECODER_BATCH
+    LumDecodeLane lanes[LUM_DECODE_BATCH_WIDTH];
+    int16_t decoded[LUM_DECODE_BATCH_WIDTH][FRAME_SAMPLES];
+#ifdef LAB_DECODER_PERSISTENT
+    LumDecodeHistory history = {0};
+#endif
+    int initialized = 0;
+    for (; initialized < LUM_DECODE_BATCH_WIDTH; ++initialized) {
+        bcg729DecoderChannelContextStruct *context = initBcg729DecoderChannel();
+        if (!context) break;
+        lanes[initialized] = (LumDecodeLane){context, NULL, decoded[initialized]};
+    }
+    if (initialized != LUM_DECODE_BATCH_WIDTH) {
+        for (int lane = 0; lane < initialized; ++lane) closeBcg729DecoderChannel(lanes[lane].context);
+        return 0;
+    }
+    const int16_t *samples = decoded[0];
+#else
     bcg729DecoderChannelContextStruct *codec = initBcg729DecoderChannel();
     if (!codec) return 0;
-    uint8_t frame[1 + PAYLOAD_BYTES], bytes[PCM_BYTES];
     int16_t samples[FRAME_SAMPLES];
+#endif
+    uint8_t frame[1 + PAYLOAD_BYTES], bytes[PCM_BYTES];
     size_t count;
     int ok = 1;
     while ((count = fread(frame, 1, sizeof frame, input)) != 0) {
@@ -46,7 +73,29 @@ static int decode(FILE *input, FILE *output) {
             break;
         }
         const uint8_t erased = frame[0];
+#ifdef LAB_DECODER_BATCH
+        if (erased) {
+#ifdef LAB_DECODER_PERSISTENT
+            history.valid = 0;
+#endif
+            for (int lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane)
+                bcg729Decoder(lanes[lane].context, NULL, 0, 1, 0, 0, decoded[lane]);
+        } else {
+            for (int lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) lanes[lane].payload = frame + 1;
+#ifdef LAB_DECODER_PERSISTENT
+            lum_decode_active_batch_cached(lanes, LUM_DECODE_BATCH_WIDTH, &history);
+#else
+            lum_decode_active_batch(lanes, LUM_DECODE_BATCH_WIDTH);
+#endif
+        }
+        /* Replicate the official stream across lanes to exercise the full batch. */
+        for (int lane = 1; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+            if (memcmp(samples, decoded[lane], sizeof decoded[lane]) != 0) ok = 0;
+        }
+        if (!ok) break;
+#else
         bcg729Decoder(codec, erased ? NULL : frame + 1, erased ? 0 : PAYLOAD_BYTES, erased, 0, 0, samples);
+#endif
         for (size_t i = 0; i < FRAME_SAMPLES; ++i) {
             const uint16_t value = (uint16_t)samples[i];
             bytes[2 * i] = (uint8_t)value;
@@ -57,7 +106,11 @@ static int decode(FILE *input, FILE *output) {
             break;
         }
     }
+#ifdef LAB_DECODER_BATCH
+    for (int lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) closeBcg729DecoderChannel(lanes[lane].context);
+#else
     closeBcg729DecoderChannel(codec);
+#endif
     return ok && !ferror(input);
 }
 
@@ -77,7 +130,15 @@ int main(int argc, char **argv) {
         fclose(input);
         return 1;
     }
-    const int ok = strcmp(argv[1], "encode") == 0 ? encode(input, output) : decode(input, output);
+    const int encoding = strcmp(argv[1], "encode") == 0;
+    const int ok = encoding ? encode(input, output) : decode(input, output);
+#ifdef LUM_PULSE_BOUNDS_COUNTER
+    if (ok && encoding) {
+        uint64_t offered, pruned;
+        lum_fixed_pulse_bound_counts(&offered, &pruned);
+        fprintf(stderr, "pulse_rows_offered=%" PRIu64 " pulse_rows_pruned=%" PRIu64 "\n", offered, pruned);
+    }
+#endif
     const int output_status = fclose(output);
     fclose(input);
     if (!ok || output_status) fputs("Annex A stream processing failed\n", stderr);

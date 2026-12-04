@@ -2,7 +2,7 @@
 import csv, datetime as dt, hashlib, io, json, os, pathlib, platform, re, subprocess, sys, threading, time, uuid, webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
-from presets import VERSION,PRESETS,BY_ID,SUITES,CORE
+from presets import VERSION,PRESETS,BY_ID,SUITES,CORE,RESEARCH_ENGINES
 from export_results import csv_bytes,xlsx_bytes
 ROOT=pathlib.Path(__file__).resolve().parent; WEB=ROOT/'web'; RESULTS=ROOT/'results'; RESULTS.mkdir(exist_ok=True); DATA=ROOT/'datasets'; DATA.mkdir(exist_ok=True)
 BUILD=pathlib.Path(os.environ.get('LUMINOR_BUILD_DIR',ROOT/'build')).resolve()
@@ -11,21 +11,49 @@ ENVIRONMENTS=('windows-amd-5950x','docker-linux-amd-5950x','aws-intel-8259cl','l
 ENVIRONMENT=os.environ.get('LUMINOR_ENVIRONMENT','local')
 if ENVIRONMENT not in ENVIRONMENTS:raise ValueError('LUMINOR_ENVIRONMENT inválido')
 BACKENDS={'baseline':'lab-baseline',**{k:'lab-candidate' for k in CORE if k!='baseline'},**{'baseline-'+k:'lab-'+k for k in ('o2','native','novec','lto','pgo')}}
+BACKENDS.update({name:'lab-'+values[0] for name,values in RESEARCH_ENGINES.items()})
 LOCK=threading.RLock(); STATE={'running':False,'status':'Pronto','progress':{},'current':None,'results':[],'error':'','log':[],'suite':None,'tasks':[],'micro':[],'pausing':False,'can_resume':False}; ACTIVE=None; CANCEL=threading.Event(); PAUSE=threading.Event()
 def binary(name): return BIN/(name+SUFFIX)
 def info():
     try: d=json.loads(subprocess.check_output([str(binary('lab-baseline')),'--info'],text=True,timeout=5))
     except Exception as e: d={'avx2':False,'logical_cpus':os.cpu_count() or 1,'error':str(e)}
     d.update({'os':platform.platform(),'cpu':os.environ.get('PROCESSOR_IDENTIFIER') or platform.processor() or platform.machine(),'build_ready':all(binary(n).is_file() for n in ('lab-baseline','lab-candidate','lab-profile','lab-candidate-profile')) and read_validation().get('version')==VERSION,'codec':'bcg729 1.1.1 / G.729 Annex A (VAD off)','baseline_scope':'codec-level proxy, not full RTPEngine','validation':read_validation()})
+    d['research']=read_research_validation()
     d['version']=VERSION;d['engines']=available_engines(d);d['profiles']=available_engines(d,True)
+    d['build_ready']=d['build_ready'] or any(name in RESEARCH_ENGINES for name in d['engines'])
     return d
 def read_validation():
     p=BUILD/'validation.json'
     try:return json.loads(p.read_text(encoding='utf-8'))
     except Exception:return {'status':'not_run'}
+def read_research_validation():
+    try:
+        manifest=json.loads((BUILD.parent/'manifest.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        manifest={}
+    controls={'windows-amd-5950x':'baseline-native-lto','aws-intel-8259cl':'baseline-lto-control'}
+    rows={}
+    for name,(kind,label,classification) in RESEARCH_ENGINES.items():
+        result=manifest.get('validation',{}).get(f'{kind}/baseline',{})
+        expected=result.get('runner_sha256')
+        ready=False
+        if result.get('passed') is True and result.get('decoder_simd_executed',True) and expected:
+            path=binary(BACKENDS[name])
+            if path.is_file():
+                ready=hashlib.sha256(path.read_bytes()).hexdigest()==expected
+        if name==controls.get(ENVIRONMENT):
+            label='B1 · '+label
+        rows[name]={'label':label,'classification':classification,'ready':ready,
+                    'trace_frames':sum(result.get('trace_frames',{}).values()) if ready else 0,
+                    'sha256':expected if ready else None,'commit':manifest.get('commit') if ready else None}
+    return rows
 def available_engines(i,profile=False):
     validation=i.get('validation',{}); statuses=validation.get('profiles' if profile else 'engines',{})
-    return [k for k,v in BACKENDS.items() if statuses.get(k)=='passed' and (not k.startswith('avx2') or i.get('avx2')) and (not profile or k in CORE) and binary('lab-profile' if profile and k=='baseline' else 'lab-candidate-profile' if profile else v).is_file()]
+    available=[k for k,v in BACKENDS.items() if k not in RESEARCH_ENGINES and statuses.get(k)=='passed' and (not k.startswith('avx2') or i.get('avx2')) and (not profile or k in CORE) and binary('lab-profile' if profile and k=='baseline' else 'lab-candidate-profile' if profile else v).is_file()]
+    if not profile:
+        available.extend(name for name,row in i.get('research',{}).items() if row['ready']
+                         and (not name.startswith(('decoder-batch-avx2-','pulse-pairs-')) or i.get('avx2')))
+    return available
 def clock_snapshot():
     # Firmware/OS reported current MHz, not measured hardware effective frequency.
     try:
@@ -80,6 +108,8 @@ def validate(raw):
         d['wav']=name
     engines=raw.get('engines',['baseline','avx2-single','avx2-multi'])
     if not isinstance(engines,list) or not engines or len(engines)>len(BACKENDS) or any(x not in BACKENDS for x in engines):raise ValueError('Selecione engines válidas')
+    if any(name.startswith('decoder-batch-') for name in engines) and (d['direction']=='encode' or d['pipeline']!='full'):
+        raise ValueError('Decoder em lote exige decode ou bidirecional no pipeline completo')
     d['engines']=list(dict.fromkeys(engines)); d['profile']=bool(raw.get('profile',False)); d['sweep']=bool(raw.get('sweep',False)); d['max_calls']=raw.get('max_calls',d['calls'])
     if not isinstance(d['max_calls'],int) or not d['calls']<=d['max_calls']<=20000:raise ValueError('Limite de chamadas inválido')
     if d['sweep'] and (d['mode']!='realtime' or d['profile'] or d['pipeline']!='full' or not d['telemetry']):
@@ -119,7 +149,7 @@ def history():
     return records
 def run_one(c,engine,calls,rep,run_id,suite_id,preset_name):
     global ACTIVE
-    exe=binary('lab-profile' if c['profile'] and engine=='baseline' else 'lab-candidate-profile' if c['profile'] else BACKENDS[engine]);backend='baseline' if engine.startswith('baseline') else engine;args=[str(exe),'--backend',backend,'--calls',str(calls)]
+    exe=binary('lab-profile' if c['profile'] and engine=='baseline' else 'lab-candidate-profile' if c['profile'] else BACKENDS[engine]);backend='baseline' if engine.startswith('baseline') or engine in RESEARCH_ENGINES else engine;args=[str(exe),'--backend',backend,'--calls',str(calls)]
     for k in ('workers','seconds','warmup','ptime','batch','seed','mode','law','traffic','audio','direction'):args+=['--'+k,str(c[k])]
     args+=['--affinity',c['affinity_policy'],'--pipeline',c['pipeline'],'--timer',c['timer'],
            '--telemetry',str(int(c['telemetry'])),'--checksum',str(int(c['checksum'])),
@@ -148,6 +178,10 @@ def run_one(c,engine,calls,rep,run_id,suite_id,preset_name):
         if CANCEL.is_set():return None
         if code!=0 or result is None:raise RuntimeError(f'{engine}: falha código {code}. Consulte o log.')
         result.pop('type',None);r={'id':uuid.uuid4().hex,'run_id':run_id,'timestamp':dt.datetime.now(dt.timezone.utc).isoformat(),'version':VERSION,'environment':ENVIRONMENT,'suite_id':suite_id,'preset_name':preset_name,'engine':engine,'calls':calls,'repeat':rep,'clock_before':clock_before,'clock_after':clock_snapshot(),'config':{k:v for k,v in c.items() if k!='engines'},'machine':info(),'metrics':result}
+        if engine in RESEARCH_ENGINES:
+            research=r['machine']['research'][engine]
+            r.update(commit=research['commit'],build_sha256=research['sha256'],
+                     qualification=research['classification'],trace_frames=research['trace_frames'])
         r['commit']=git_commit()
         r['build_sha256']=file_sha256(exe)
         if c['wav']:r['dataset_sha256']=file_sha256(DATA/c['wav'])

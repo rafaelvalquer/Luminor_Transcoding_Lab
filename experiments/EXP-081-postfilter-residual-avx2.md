@@ -1,0 +1,7 @@
+# EXP-081 · Vetorização do resíduo do pós-filtro
+
+No perfil instrumentado do EXP-079, pós-filtro e pós-processamento juntos representaram cerca de 1,3 µs por quadro, a maior etapa do decoder em lote. O resíduo da equação 79 de Annex A tem dez taps, e cada amostra usa apenas a fala já reconstruída. A hipótese é vetorizar oito amostras na mesma chamada e reduzir o custo no decoder, inclusive quando há uma única chamada no lote. [G.729 (06/2012)](https://www.itu.int/rec/T-REC-G.729-201206-I/en)
+
+Para cada amostra `n`, a soma `4096·fala[n] + Σ coef[k]·fala[n−1−k]` usa aritmética módulo 2³². A variante agrupa os dez produtos em cinco pares com `VPMADDWD`, preservando a soma modular inclusive para dois produtos `INT16_MIN²`. O resíduo satura após arredondar em Q12. A saída escalada divide o resíduo já saturado por quatro com arredondamento em 32 bits. Essa extensão preserva o caso em que `INT16_MAX + 2` excede 16 bits. [Referência de instruções Intel](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=304)
+
+O protótipo muda só o resíduo. O código de seleção do atraso, as comparações estritas e os buffers de estado seguintes mantêm sua ordem. O pipeline experimental requer gate diferencial com o mesmo corpus e flags do controle. A geometria do kernel inclui as dez amostras históricas antes de `fala[0]`, sem reconstrução de lote por chamada.

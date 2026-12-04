@@ -340,6 +340,9 @@ def make_fixed_wrap(base, tree):
 #else
 \tword32_t track_blocks[2][8][8];
 #endif
+#ifdef LUM_PULSE_BOUNDS
+\tLumPulseRange track_ranges[2][8];
+#endif
 #endif
 #ifdef LUM_PHI_COMPACT
 \tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, &Phi);
@@ -349,7 +352,11 @@ def make_fixed_wrap(base, tree):
 #else
 ''' + anchor + '''
 #ifdef LUM_PULSE_PAIRS
+#ifdef LUM_PULSE_BOUNDS
+\tif (use_pulse_pairs) lum_pack_pulse_tracks_with_ranges(Phi, track_blocks, track_ranges);
+#else
 \tif (use_pulse_pairs) lum_pack_pulse_tracks(Phi, track_blocks);
+#endif
 #endif
 #endif''')
     anchor = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) { /* test the 8 possibilities for m0 track */'
@@ -365,8 +372,13 @@ def make_fixed_wrap(base, tree):
 \t\t\t\t\trow_energy[k] = ADD32(energyM2M3Max, ADD32(Phi[i][i], ADD32(Phi[i][m2], Phi[i][m3])));
 \t\t\t\t}
 \t\t\t\tLumPulseWinner init = { m3TrackCorrelationSquare, m3TrackEnergy, m0, m1 };
+#ifdef LUM_PULSE_BOUNDS
+\t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_bounded_avx2(row_corr, col_corr, row_energy, energyM1Base,
+\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, track_ranges[row_start]);
+#else
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, LUM_PULSE_FIRST);
+#endif
 \t\t\t\tm3TrackCorrelationSquare = best.square; m3TrackEnergy = best.energy;
 \t\t\t\tm0 = best.row; m1 = best.column;
 \t\t\t} else

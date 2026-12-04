@@ -3,7 +3,8 @@ import csv,io,json,zipfile,html,math
 FIELDS=['timestamp','suite_id','preset','run_id','version','engine','calls','repeat','workers','mode','law','direction','audio','traffic','seed','warmup','seconds','ptime','batch','affinity','profile','fps','cpu_percent_workers','cpu_us_per_frame','equivalent_calls','p99_ms','max_ms','queue_p99_ms','service_p99_ms','wake_p99_ms','late','missing','batch_mean','batch_hist','latency_overflow','measurement_wall_seconds','cpu_seconds','mhz_before','mhz_after','sustainable']
 FIELDS += ['environment','metrics_schema','pipeline','timer','affinity_policy','cpus','numa','telemetry','checksum',
            'encodes','decodes','frames','packets','expected_packets','missing_frames','drain_packets','admission_seconds',
-           'p50_ms','p95_ms','p999_ms','simulated_frames','simulated_fps','scheduler_work','profile_functions']
+           'p50_ms','p95_ms','p999_ms','simulated_frames','simulated_fps','scheduler_work','profile_functions',
+           'qualification','trace_frames','build_sha256','decoder_batches','decoder_full_batches','decoder_cached_history_hits']
 def rows(records):
  for r in records:
   c=r.get('config',{});m=r.get('metrics',{});v={**c,**m,**r};v['preset']=r.get('preset_name','Manual');v['version']=r.get('version','0.1');v['profile']=c.get('profile',False);v['profile_functions']=m.get('profile');v['mhz_before']=r.get('clock_before',{}).get('mean_mhz');v['mhz_after']=r.get('clock_after',{}).get('mean_mhz');yield [json.dumps(v[k],ensure_ascii=False,separators=(',',':')) if isinstance(v.get(k),(list,dict)) else v.get(k) for k in FIELDS]

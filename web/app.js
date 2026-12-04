@@ -361,7 +361,7 @@ let catalog={presets:[],suites:[]},selected=new Set(),allResults=[],activeSuite=
 function buildNewEngines() {
     const container = $('newengines');
     clear(container);
-    const engines = new Set([...Object.keys(labels), ...machine.engines, ...machine.profiles]);
+    const engines = new Set([...Object.keys(labels), ...machine.engines, ...machine.profiles, ...Object.keys(machine.research || {})]);
     for (const engine of engines) {
         if (['baseline', 'scalar', 'avx2-single', 'avx2-multi'].includes(engine)) continue;
         const label = document.createElement('label');
@@ -371,7 +371,17 @@ function buildNewEngines() {
         input.name = 'engines';
         input.value = engine;
         const name = document.createElement('span');
-        name.textContent = labels[engine] || engine;
+        const research = machine.research?.[engine];
+        name.textContent = research?.label || labels[engine] || engine;
+        if (research) {
+            labels[engine] = research.label;
+            const status = document.createElement('small');
+            const classification = research.classification === 'experimental' ? 'Experimental' : 'Controle';
+            status.textContent = research.ready
+                ? `${classification} · ${fmt(research.trace_frames, 0)} quadros no trace diferencial`
+                : `${classification} · build validada indisponível`;
+            name.append(status);
+        }
         label.append(input, name);
         container.append(label);
     }
@@ -380,11 +390,14 @@ function updateEngineAvailability() {
     if (!machine) return;
     const available = form.profile.checked ? machine.profiles : machine.engines;
     for (const input of form.querySelectorAll('[name=engines]')) {
-        const supportsPipeline = !codecControl() || singleChannelEngines.has(input.value)
-            || input.value.startsWith('baseline-');
+        const decoder = input.value.startsWith('decoder-batch-');
+        const supportsPipeline = decoder
+            ? form.direction.value !== 'encode' && form.pipeline.value === 'full'
+            : !codecControl() || singleChannelEngines.has(input.value) || input.value.startsWith('baseline-');
         input.disabled = !available?.includes(input.value) || !supportsPipeline;
         if (input.disabled) input.checked = false;
-        input.title = !supportsPipeline ? 'Esta etapa exige uma engine compatível com canal único'
+        input.title = !supportsPipeline ? (decoder ? 'Selecione decode ou bidirecional no pipeline completo'
+            : 'Esta etapa exige uma engine compatível com canal único')
             : input.disabled ? 'Build ausente ou validação não aprovada' : '';
     }
 }

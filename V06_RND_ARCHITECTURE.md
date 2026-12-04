@@ -16,3 +16,11 @@ O coordenador escolhe frentes independentes, preserva a ordem de medição em ca
 | Revisão | [Independent Validation Engineer](research/agent_profiles/INDEPENDENT_VALIDATION_ENGINEER.md) |
 
 Cada frente recebe um baseline, um protocolo e um critério de saída. A revisão checa resultados brutos e divergências antes de mudar o status de um candidato. A memória indexa hipóteses, protótipos, resultados, fontes e decisões para que o próximo ciclo possa reproduzir a pesquisa.
+
+## Perfis nativos do Codex
+
+Os arquivos em [`.codex/agents/`](.codex/agents/) registram os papéis no escopo do projeto. Cada nome corresponde ao nome do perfil Markdown em minúsculas, como `compiler_engineer` e `independent_validation_engineer`. Ao atualizar um perfil, mantenha o texto de `developer_instructions` alinhado ao Markdown correspondente. O modelo e as permissões seguem a configuração da sessão. [Documentação de subagentes do Codex](https://developers.openai.com/codex/subagents)
+
+Na CLI aberta no laboratório, peça a delegação pelo nome do papel. Por exemplo, peça ao `compiler_engineer` para conferir as flags e os hashes de duas builds e ao `independent_validation_engineer` para verificar os traces do mesmo commit. Delimite os arquivos e os critérios de saída de cada frente.
+
+Em 4 de dezembro de 2026, a CLI `0.173.0-alpha.4.1` incluiu os dez nomes de agentes no resultado local de `codex debug prompt-input`. O diagnóstico verificou a descoberta dos papéis de projeto sem abrir sessões de subagentes. O `tomllib` confirmou a sintaxe e a correspondência integral das instruções de cada TOML com seu perfil Markdown.

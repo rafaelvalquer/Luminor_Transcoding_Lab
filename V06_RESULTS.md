@@ -13,6 +13,8 @@ Os dados v0.4 foram recuperados do pacote de evidências e da campanha AWS. O en
 
 No Xeon, o IC pareado de 95% no bidirecional foi de 3,66% a 4,33%, e a razão mediana de throughput foi 1,0434. A mediana de economia foi 3,93% nos cinco pares anteriores à queda de SSH e 4,24% nos cinco pares retomados. Os hashes de ambos os executáveis, o corpus `28edc477244318f0`, a CPU lógica 0 e a alternância de ordem foram conferidos nos dois blocos. Esses números equivalem a cerca de 404 e 421 chamadas sem pacing, respectivamente. As medições no Docker usaram rodadas de oito segundos. [Relatório v0.4](V04_RESULTS.md)
 
+Com dois workers SMT no Xeon, a fundida economizou 13,71% em codificação e 3,58% no bidirecional nos dez pares de 120 s. No Windows, Indexed Target Native+LTO economizou 2,06% em codificação e 2,45% no bidirecional ante o melhor bcg729 da grade, também Native+LTO. O contraste com LTO portátil em ambos os braços foi de 6,01% e 4,55%, respectivamente. Os ensaios Windows foram de seis segundos por braço. [Xeon, EXP-069](experiments/EXP-069-xeon-fused-confirmation.md) · [Ryzen, EXP-070](experiments/EXP-070-ryzen-v04-controls.md)
+
 ## Auditoria do EXP-067 e EXP-068
 
 Do EXP-067 foram recuperados o protótipo e os resultados publicados em EPYC. A mediana pareada recalculada da tabela é 4,742× para o filtro isolado. O EXP-068 está preservado como resultado negativo. Seus tempos correspondem a cerca de 22–23% menos matrizes por segundo, com implementação e logs ausentes no Git auditado. [Auditoria da branch](V06_BRANCH_AUDIT.md)

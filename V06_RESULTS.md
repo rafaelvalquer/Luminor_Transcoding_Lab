@@ -1,0 +1,20 @@
+# Resultados da pesquisa v0.6
+
+## Consolidação inicial
+
+Os dados v0.4 foram recuperados do pacote de evidências e da campanha AWS. O ensaio Intel usou 200 chamadas, um worker físico, 120 s por braço e 15 s de aquecimento. Os resultados de codificação e bidirecional foram medidos em séries próprias de dez pares.
+
+| Engine | CPU encoder | CPU decoder | CPU bidirecional | Throughput bidirecional | Economia vs B1 | Bit-exact | Chamadas sustentáveis |
+|---|---:|---:|---:|---:|---:|---|---:|
+| Xeon bcg729 LTO portátil, B1 | 19,984 µs | | 12,385 µs | 80.729 quadros/s | | Referência | |
+| Xeon Pulse Pairs Fused LTO | 19,001 µs | | 11,881 µs | 84.155 quadros/s | 4,16% no bidirecional | Gate diferencial v0.4 | |
+| Ryzen Docker bcg729 LTO, controle | 11,655 µs | | 7,167 µs | 139.519 quadros/s | | Referência | |
+| Ryzen Docker Indexed Target LTO | 10,828 µs | | 6,740 µs | 148.346 quadros/s | 5,71% no bidirecional | Gate diferencial v0.4 | |
+
+No Xeon, o IC pareado de 95% no bidirecional foi de 3,66% a 4,33%, e a razão mediana de throughput foi 1,0434. A mediana de economia foi 3,93% nos cinco pares anteriores à queda de SSH e 4,24% nos cinco pares retomados. Os hashes de ambos os executáveis, o corpus `28edc477244318f0`, a CPU lógica 0 e a alternância de ordem foram conferidos nos dois blocos. Esses números equivalem a cerca de 404 e 421 chamadas sem pacing, respectivamente. As medições no Docker usaram rodadas de oito segundos. [Relatório v0.4](V04_RESULTS.md)
+
+## Auditoria do EXP-067 e EXP-068
+
+Do EXP-067 foram recuperados o protótipo e os resultados publicados em EPYC. A mediana pareada recalculada da tabela é 4,742× para o filtro isolado. O EXP-068 está preservado como resultado negativo. Seus tempos correspondem a cerca de 22–23% menos matrizes por segundo, com implementação e logs ausentes no Git auditado. [Auditoria da branch](V06_BRANCH_AUDIT.md)
+
+A revisão desta etapa foi distribuída entre auditoria independente do decoder, matemática de busca e metodologia de benchmark. O histórico remoto foi preservado. A main permanece na versão 0.4.0 enquanto os experimentos seguintes são testados no worktree de integração.

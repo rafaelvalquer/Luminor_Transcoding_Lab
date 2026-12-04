@@ -14,5 +14,6 @@
 | EXP-075 | `codex/v06-integration` | Microarquitetura e decoder | [Síntese de pares de taps AVX2](../experiments/EXP-075-decoder-synthesis-pairs.md). Economia de 8,70% no decoder contra Native+LTO |
 | EXP-076 | `codex/v04-confirmation`, build a partir de `43ead95` | Compilação, metodologia | [Indexed Target no Xeon](../experiments/EXP-076-xeon-indexed-target.md). Regressão na triagem Intel |
 | EXP-077 | Binários congelados do EXP-069 | Tempo real e microarquitetura | [Prioridade e temporizador no Xeon](../experiments/EXP-077-xeon-jitter-policy.md). A espera adaptativa elevou CPU sem aumentar as aprovações da triagem |
+| EXP-078 | Binários Native+LTO do EXP-070 | Topologia e microarquitetura | [CCD e SMT no Ryzen](../experiments/EXP-078-ryzen-ccd-smt.md). Ganho agregado de 15,93% do candidato ao ir de 16 a 32 workers |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

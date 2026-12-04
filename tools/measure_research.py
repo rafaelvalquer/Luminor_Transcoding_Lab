@@ -155,7 +155,8 @@ def cases(group, machine):
                    for left, right in (('avx2', 'fused'), ('fused', 'direct'), ('fused', 'sparse'),
                                        ('fused', 'first'), ('fused', 'compact'), ('fused', 'indexed'),
                                        ('compact', 'indexed'), ('fused', 'target'), ('fused', 'indexed-target'),
-                                       ('indexed', 'indexed-target'), ('target', 'indexed-target'))]
+                                       ('indexed', 'indexed-target'), ('target', 'indexed-target'),
+                                       ('fused', 'bounded'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo]
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
                    for family in DECODER_BATCH_FAMILIES]

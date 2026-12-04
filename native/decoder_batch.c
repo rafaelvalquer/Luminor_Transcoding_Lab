@@ -1,0 +1,229 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The active-speech stages are adapted from bcg729 src/decoder.c.
+ * Copyright (c) 2011-2019 Belledonne Communications SARL.
+ *
+ * The eight-lane synthesis is adapted from the Luminor EXP-067 prototype.
+ */
+
+#include "decoder_batch.h"
+
+#include <assert.h>
+#include <string.h>
+
+#include "typedef.h"
+#include "basicOperationsMacros.h"
+#include "decodeAdaptativeCodeVector.h"
+#include "decodeFixedCodeVector.h"
+#include "decodeGains.h"
+#include "decodeLSP.h"
+#include "interpolateqLSP.h"
+#include "LPSynthesisFilter.h"
+#include "postFilter.h"
+#include "postProcessing.h"
+#include "qLSP2LP.h"
+#include "utils.h"
+
+#if defined(LUM_DECODER_BATCH_AVX2) && LUM_DECODER_BATCH_AVX2 && \
+    (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
+#define LUM_DECODER_HAS_AVX2_KERNEL 1
+#include <immintrin.h>
+#endif
+
+_Static_assert(L_FRAME == 2 * L_SUBFRAME, "the active decoder expects two subframes");
+
+typedef struct {
+    uint16_t parameters[NB_PARAMETERS];
+    word16_t lp[2 * NB_LSP_COEFF];
+    int16_t pitch_delay;
+    uint8_t parity_error;
+} ActiveFrame;
+
+static void begin_active_frame(const LumDecodeLane *lane, ActiveFrame *frame)
+{
+    bcg729DecoderChannelContextStruct *context = lane->context;
+    word16_t qlsp[NB_LSP_COEFF];
+    word16_t interpolated_qlsp[NB_LSP_COEFF];
+
+    parametersBitStream2Array(lane->payload, frame->parameters);
+    context->previousFrameIsActiveFlag = 1;
+    context->CNGpseudoRandomSeed = CNG_DTX_RANDOM_SEED_INIT;
+
+    decodeLSP(context, frame->parameters, qlsp, 0);
+    interpolateqLSP(context->previousqLSP, qlsp, interpolated_qlsp);
+    memcpy(context->previousqLSP, qlsp, sizeof(qlsp));
+    qLSP2LP(interpolated_qlsp, frame->lp);
+    qLSP2LP(qlsp, frame->lp + NB_LSP_COEFF);
+
+    frame->parity_error = (uint8_t)(computeParity(frame->parameters[4]) ^ frame->parameters[5]);
+    frame->pitch_delay = 0;
+}
+
+static void prepare_subframe(bcg729DecoderChannelContextStruct *context, ActiveFrame *frame, int subframe)
+{
+    const int offset = subframe * L_SUBFRAME;
+    const int pitch_parameter = subframe == 0 ? 4 : 10;
+    const int codebook_parameter = subframe == 0 ? 6 : 11;
+    word16_t fixed_codebook[L_SUBFRAME];
+    word16_t *excitation = context->excitationVector + L_PAST_EXCITATION + offset;
+
+    decodeAdaptativeCodeVector(context, offset, frame->parameters[pitch_parameter],
+        frame->parity_error, 0, &frame->pitch_delay, excitation);
+    decodeFixedCodeVector(frame->parameters[codebook_parameter + 1],
+        frame->parameters[codebook_parameter], frame->pitch_delay,
+        context->boundedAdaptativeCodebookGain, fixed_codebook);
+    decodeGains(context, frame->parameters[codebook_parameter + 2],
+        frame->parameters[codebook_parameter + 3], fixed_codebook, 0,
+        &context->adaptativeCodebookGain, &context->fixedCodebookGain);
+
+    context->boundedAdaptativeCodebookGain = context->adaptativeCodebookGain;
+    if (context->boundedAdaptativeCodebookGain > BOUNDED_PITCH_GAIN_MAX) {
+        context->boundedAdaptativeCodebookGain = BOUNDED_PITCH_GAIN_MAX;
+    }
+    if (context->boundedAdaptativeCodebookGain < BOUNDED_PITCH_GAIN_MIN) {
+        context->boundedAdaptativeCodebookGain = BOUNDED_PITCH_GAIN_MIN;
+    }
+
+    for (int sample = 0; sample < L_SUBFRAME; ++sample) {
+        /* Preserve upstream eq. 75 arithmetic and rounding. */
+        excitation[sample] = (word16_t)SATURATE(PSHR(ADD32(
+            MULT16_16(excitation[sample], context->adaptativeCodebookGain),
+            MULT16_16(fixed_codebook[sample], context->fixedCodebookGain)), 14), MAXINT16);
+    }
+}
+
+static void synthesize_scalar(const LumDecodeLane *lanes, ActiveFrame *frames, unsigned count, int subframe)
+{
+    const int offset = subframe * L_SUBFRAME;
+    for (unsigned lane = 0; lane < count; ++lane) {
+        bcg729DecoderChannelContextStruct *context = lanes[lane].context;
+        LPSynthesisFilter(context->excitationVector + L_PAST_EXCITATION + offset,
+            frames[lane].lp + subframe * NB_LSP_COEFF,
+            context->reconstructedSpeech + NB_LSP_COEFF + offset);
+    }
+}
+
+#ifdef LUM_DECODER_HAS_AVX2_KERNEL
+_Static_assert(LUM_DECODE_BATCH_WIDTH == 8, "AVX2 uses eight 32-bit lanes");
+
+typedef struct {
+    word16_t excitation[L_SUBFRAME][LUM_DECODE_BATCH_WIDTH];
+    word16_t lp[NB_LSP_COEFF][LUM_DECODE_BATCH_WIDTH];
+    word16_t reconstructed[NB_LSP_COEFF + L_SUBFRAME][LUM_DECODE_BATCH_WIDTH];
+} SynthesisSoa;
+
+static void pack_synthesis_inputs(SynthesisSoa *soa, const LumDecodeLane *lanes, const ActiveFrame *frames,
+    int subframe)
+{
+    const int offset = subframe * L_SUBFRAME;
+    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+        const bcg729DecoderChannelContextStruct *context = lanes[lane].context;
+        const word16_t *excitation = context->excitationVector + L_PAST_EXCITATION + offset;
+        const word16_t *lp = frames[lane].lp + subframe * NB_LSP_COEFF;
+        const word16_t *history = context->reconstructedSpeech + offset;
+        for (int sample = 0; sample < L_SUBFRAME; ++sample) {
+            soa->excitation[sample][lane] = excitation[sample];
+        }
+        for (int tap = 0; tap < NB_LSP_COEFF; ++tap) {
+            soa->lp[tap][lane] = lp[tap];
+            soa->reconstructed[tap][lane] = history[tap];
+        }
+    }
+}
+
+__attribute__((target("avx2")))
+static void run_synthesis_avx2(SynthesisSoa *soa)
+{
+    const __m256i rounding = _mm256_set1_epi32(2048);
+    for (int sample = 0; sample < L_SUBFRAME; ++sample) {
+        const __m128i excitation = _mm_loadu_si128((const __m128i *)soa->excitation[sample]);
+        __m256i accumulator = _mm256_slli_epi32(_mm256_cvtepi16_epi32(excitation), 12);
+        for (int tap = 0; tap < NB_LSP_COEFF; ++tap) {
+            const __m128i lp = _mm_loadu_si128((const __m128i *)soa->lp[tap]);
+            const __m128i previous = _mm_loadu_si128(
+                (const __m128i *)soa->reconstructed[NB_LSP_COEFF + sample - tap - 1]);
+            accumulator = _mm256_sub_epi32(accumulator,
+                _mm256_mullo_epi32(_mm256_cvtepi16_epi32(lp), _mm256_cvtepi16_epi32(previous)));
+        }
+        /* Each lane retains the low 32 bits before rounding, shift and saturation. */
+        const __m256i shifted = _mm256_srai_epi32(_mm256_add_epi32(accumulator, rounding), 12);
+        const __m128i packed = _mm_packs_epi32(
+            _mm256_castsi256_si128(shifted), _mm256_extracti128_si256(shifted, 1));
+        _mm_storeu_si128((__m128i *)soa->reconstructed[NB_LSP_COEFF + sample], packed);
+    }
+}
+
+static void scatter_synthesis_outputs(const LumDecodeLane *lanes, const SynthesisSoa *soa, int subframe)
+{
+    const int offset = subframe * L_SUBFRAME;
+    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+        word16_t *output = lanes[lane].context->reconstructedSpeech + NB_LSP_COEFF + offset;
+        for (int sample = 0; sample < L_SUBFRAME; ++sample) {
+            output[sample] = soa->reconstructed[NB_LSP_COEFF + sample][lane];
+        }
+    }
+}
+
+static void synthesize_soa(const LumDecodeLane *lanes, const ActiveFrame *frames, int subframe)
+{
+    /* This ablation packs and scatters each subframe. The existing decoder's
+     * AoS history remains authoritative even when batches or lane order change. */
+    SynthesisSoa soa;
+    pack_synthesis_inputs(&soa, lanes, frames, subframe);
+    run_synthesis_avx2(&soa);
+    scatter_synthesis_outputs(lanes, &soa, subframe);
+}
+#endif
+
+static void complete_subframe(const LumDecodeLane *lane, ActiveFrame *frame, int subframe)
+{
+    bcg729DecoderChannelContextStruct *context = lane->context;
+    const int offset = subframe * L_SUBFRAME;
+    word16_t post_filtered[L_SUBFRAME];
+
+    postFilter(context, frame->lp + subframe * NB_LSP_COEFF,
+        context->reconstructedSpeech + NB_LSP_COEFF + offset, frame->pitch_delay, offset, post_filtered);
+    postProcessing(context, post_filtered);
+    memcpy(lane->pcm + offset, post_filtered, sizeof(post_filtered));
+}
+
+static void finish_active_frame(bcg729DecoderChannelContextStruct *context)
+{
+    memmove(context->excitationVector, context->excitationVector + L_FRAME,
+        L_PAST_EXCITATION * sizeof(word16_t));
+    memcpy(context->reconstructedSpeech, context->reconstructedSpeech + L_FRAME,
+        NB_LSP_COEFF * sizeof(word16_t));
+}
+
+void lum_decode_active_batch(const LumDecodeLane *lanes, unsigned count)
+{
+    assert(count <= LUM_DECODE_BATCH_WIDTH);
+    ActiveFrame frames[LUM_DECODE_BATCH_WIDTH];
+#ifdef LUM_DECODER_HAS_AVX2_KERNEL
+    const int use_soa = count == LUM_DECODE_BATCH_WIDTH && __builtin_cpu_supports("avx2");
+#endif
+
+    for (unsigned lane = 0; lane < count; ++lane) {
+        begin_active_frame(&lanes[lane], &frames[lane]);
+    }
+    for (int subframe = 0; subframe < 2; ++subframe) {
+        for (unsigned lane = 0; lane < count; ++lane) {
+            prepare_subframe(lanes[lane].context, &frames[lane], subframe);
+        }
+#ifdef LUM_DECODER_HAS_AVX2_KERNEL
+        if (use_soa) {
+            synthesize_soa(lanes, frames, subframe);
+        } else
+#endif
+        {
+            synthesize_scalar(lanes, frames, count, subframe);
+        }
+        for (unsigned lane = 0; lane < count; ++lane) {
+            complete_subframe(&lanes[lane], &frames[lane], subframe);
+        }
+    }
+    for (unsigned lane = 0; lane < count; ++lane) {
+        finish_active_frame(lanes[lane].context);
+    }
+}

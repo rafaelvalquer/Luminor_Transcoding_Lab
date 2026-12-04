@@ -11,6 +11,10 @@
 #include <inttypes.h>
 void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned);
 #endif
+#ifdef LUM_PULSE_GRAM_COUNTER
+#include <inttypes.h>
+void lum_fixed_pulse_gram_counts(uint64_t *offered, uint64_t *certified);
+#endif
 
 enum { FRAME_SAMPLES = 80, PCM_BYTES = 160, PAYLOAD_BYTES = 10 };
 
@@ -137,6 +141,14 @@ int main(int argc, char **argv) {
         uint64_t offered, pruned;
         lum_fixed_pulse_bound_counts(&offered, &pruned);
         fprintf(stderr, "pulse_rows_offered=%" PRIu64 " pulse_rows_pruned=%" PRIu64 "\n", offered, pruned);
+    }
+#endif
+#ifdef LUM_PULSE_GRAM_COUNTER
+    if (ok && encoding) {
+        uint64_t offered, certified;
+        lum_fixed_pulse_gram_counts(&offered, &certified);
+        fprintf(stderr, "pulse_subframes_offered=%" PRIu64 " pulse_subframes_certified=%" PRIu64 "\n",
+                offered, certified);
     }
 #endif
     const int output_status = fclose(output);

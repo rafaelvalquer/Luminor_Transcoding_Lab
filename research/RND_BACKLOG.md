@@ -7,7 +7,7 @@
 | P2 | Fused/Indexed Target com pares, persistência e resíduo | Pendente | Matriz C1–C8 em cada arquitetura |
 | P3 | Ocupação real de SoA | Pendente | Lotes parciais, pacing, latência de cauda, PCM e estados |
 | P4 | Fixed-G1-RCM N=2/3/4 | N=4 medido | Candidatos visitados, interoperabilidade, ViSQOL e escuta por idioma e ruído |
-| P5 | Amortizar poda exata | EXP-073 rejeitado por CPU | Prova exata e ganho líquido frente ao encoder local |
+| P5 | Amortizar poda exata | EXP-073 rejeitado por CPU. EXP-082 implementado | Cobertura do certificado, equivalência e ganho líquido frente a Fused |
 | P6 | Perfil completo do pós-filtro | Agregado medido | Estágios separados em corpus real |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Sem capacidade confirmada | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
 | P9 | RTPengine isolado | Loopback concluído | Mesma revisão Debian e flags em todos os braços, pacing e carga |

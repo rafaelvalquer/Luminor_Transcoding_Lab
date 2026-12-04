@@ -7,5 +7,9 @@
 | EXP-068 | `rnd/exp-067-decoder-synthesis-soa-avx2`, `fca5fed` | Autoria histórica no Git. Revisão das evidências na v0.6 | [Prefixos Phi densos](../experiments/EXP-068-phi-prefix-avx2-triage.md). Regressão registrada |
 | EXP-069 | `codex/v06-integration`, binários de `2b76a1e` | Orquestração e auditoria de capacidade | [Confirmação prolongada no Xeon](../experiments/EXP-069-xeon-fused-confirmation.md). Ganho de throughput confirmado com um worker e com SMT |
 | EXP-070 | `codex/v06-integration`, build em `fe83a9a` | Compilação e análise pareada | [B0, B1 e Indexed Target no Ryzen](../experiments/EXP-070-ryzen-v04-controls.md). Ganho de 2,45% contra Native+LTO no bidirecional curto |
+| EXP-071 | `codex/v06-integration`, núcleo em `fd745e5` | Decoder, auditoria independente e medição | [Síntese em lote no decoder completo](../experiments/EXP-071-decoder-batched-synthesis.md). Ganho de 7,16% com lotes cheios no decode portátil. Bidirecional inconclusivo |
+| EXP-072 | Em worktree isolado | Matemática e qualidade | Fixed-G1-RCM N=4, aproximação em implementação |
+| EXP-073 | Em worktree isolado | Matemática e benchmark | Branch-and-bound exato de linhas, em implementação |
+| EXP-074 | `codex/v06-integration`, binários de `2b76a1e` | Tempo real e auditoria dos dados | [Confirmação de prazos Xeon](../experiments/EXP-074-xeon-realtime-confirmation.md). Capacidade ainda indeterminada |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

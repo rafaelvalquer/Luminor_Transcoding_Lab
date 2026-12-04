@@ -16,6 +16,9 @@ typedef struct {
     int16_t *pcm;
 } LumDecodeLane;
 
+/* Returns whether this build can execute the eight-lane synthesis on this CPU. */
+int lum_decode_batch_has_avx2(void);
+
 /* Decode up to eight active speech frames. Each lane must have its own
  * initialized context, a 10-byte G.729 payload, and an 80-sample PCM output.
  * Use bcg729Decoder for SID, comfort noise, and erased frames. */

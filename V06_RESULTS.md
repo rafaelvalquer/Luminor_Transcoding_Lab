@@ -20,3 +20,9 @@ Com dois workers SMT no Xeon, a fundida economizou 13,71% em codificação e 3,5
 Do EXP-067 foram recuperados o protótipo e os resultados publicados em EPYC. A mediana pareada recalculada da tabela é 4,742× para o filtro isolado. O EXP-068 está preservado como resultado negativo. Seus tempos correspondem a cerca de 22–23% menos matrizes por segundo, com implementação e logs ausentes no Git auditado. [Auditoria da branch](V06_BRANCH_AUDIT.md)
 
 A revisão desta etapa foi distribuída entre auditoria independente do decoder, matemática de busca e metodologia de benchmark. O histórico remoto foi preservado. A main permanece na versão 0.4.0 enquanto os experimentos seguintes são testados no worktree de integração.
+
+## Decoder inteiro e prazos
+
+No Ryzen Windows, o decoder em lote AVX2 com LTO portátil poupou 7,16% de CPU ante o controle portátil nos dez pares de decodificação. O resultado bidirecional de 0,87% [−0,20%, 3,95%] ficou inconclusivo. O microkernel com transposição reproduziu 4,15×. Os três braços produziram o mesmo trace, e os estados monitorados passaram na comparação direta. [EXP-071](experiments/EXP-071-decoder-batched-synthesis.md)
+
+No Xeon, B1 e Fused ficaram sem capacidade sustentável confirmada em três repetições de 60 s por carga. Os 36 ensaios entregaram todos os pacotes, com atrasos já na menor carga confirmada, de 40 chamadas. A alteração do limite de CPU entre 60% e 95% preserva a conclusão. [EXP-074](experiments/EXP-074-xeon-realtime-confirmation.md)

@@ -5,12 +5,19 @@
  * Standalone microbenchmark only. It does not patch or replace bcg729.
  * Build: gcc -O3 -std=c11 research/prototypes/decoder_synthesis_soa_avx2.c -o exp067
  */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <immintrin.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #if !defined(__GNUC__) && !defined(__clang__)
 #error "This prototype currently requires GCC or Clang target attributes."
@@ -21,8 +28,9 @@
 #define LPC_ORDER 10
 #define INPUT_FRAMES 16
 #define CORRECTNESS_TRIALS 20000
+#define STREAM_FRAMES 4000
 #define BENCH_ITERATIONS 50000
-#define BENCH_ROUNDS 7
+#define BENCH_ROUNDS 10
 
 static inline int32_t signed32_from_bits(uint32_t bits) {
     if (bits <= INT32_MAX) return (int32_t)bits;
@@ -118,8 +126,17 @@ static uint32_t random_u32(void) {
     return random_state;
 }
 
-static double cpu_seconds(void) {
-    return (double)clock() / (double)CLOCKS_PER_SEC;
+static double monotonic_seconds(void) {
+#ifdef _WIN32
+    LARGE_INTEGER count, frequency;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&frequency);
+    return (double)count.QuadPart / (double)frequency.QuadPart;
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+#endif
 }
 
 static void transpose_inputs(
@@ -143,6 +160,44 @@ static void transpose_output(
             output_aos[channel][sample] = reconstructed_soa[LPC_ORDER + sample][channel];
 }
 
+static double benchmark(int use_avx2,
+    const int16_t excitation[INPUT_FRAMES][CHANNELS][FRAME_SAMPLES],
+    const int16_t lpc[INPUT_FRAMES][CHANNELS][LPC_ORDER],
+    const int16_t history[CHANNELS][LPC_ORDER]) {
+    int16_t output[CHANNELS][FRAME_SAMPLES];
+    int16_t reconstructed_scalar[CHANNELS][LPC_ORDER + FRAME_SAMPLES];
+    int16_t reconstructed_soa[LPC_ORDER + FRAME_SAMPLES][CHANNELS];
+    int16_t excitation_soa[FRAME_SAMPLES][CHANNELS];
+    int16_t lpc_soa[LPC_ORDER][CHANNELS];
+
+    for (int channel = 0; channel < CHANNELS; ++channel) {
+        memcpy(reconstructed_scalar[channel], history[channel], LPC_ORDER * sizeof(int16_t));
+        for (int tap = 0; tap < LPC_ORDER; ++tap)
+            reconstructed_soa[tap][channel] = history[channel][tap];
+    }
+
+    const double start = monotonic_seconds();
+    if (use_avx2) {
+        for (int iteration = 0; iteration < BENCH_ITERATIONS; ++iteration) {
+            const int frame = iteration % INPUT_FRAMES;
+            transpose_inputs(excitation[frame], lpc[frame], excitation_soa, lpc_soa);
+            synthesize_avx2_soa(excitation_soa, lpc_soa, reconstructed_soa);
+            transpose_output(reconstructed_soa, output);
+            /* Keep every scattered sample live without timing a checksum. */
+            __asm__ __volatile__("" : : "m"(output) : "memory");
+        }
+    } else {
+        for (int iteration = 0; iteration < BENCH_ITERATIONS; ++iteration) {
+            const int frame = iteration % INPUT_FRAMES;
+            synthesize_scalar_aos(excitation[frame], lpc[frame], reconstructed_scalar);
+            for (int channel = 0; channel < CHANNELS; ++channel)
+                memcpy(output[channel], reconstructed_scalar[channel] + LPC_ORDER, sizeof(output[channel]));
+            __asm__ __volatile__("" : : "m"(output) : "memory");
+        }
+    }
+    return (monotonic_seconds() - start) * 1e9 / BENCH_ITERATIONS;
+}
+
 int main(void) {
     __builtin_cpu_init();
     if (!__builtin_cpu_supports("avx2")) {
@@ -161,21 +216,24 @@ int main(void) {
     int16_t output_soa[CHANNELS][FRAME_SAMPLES];
 
     /* Exact differential test with full-range int16 excitation, LPC and state. */
-    for (int trial = 0; trial < CORRECTNESS_TRIALS; ++trial) {
+    for (int trial = 0; trial < CORRECTNESS_TRIALS + STREAM_FRAMES; ++trial) {
+        const int reset_history = trial < CORRECTNESS_TRIALS;
         for (int channel = 0; channel < CHANNELS; ++channel) {
             for (int sample = 0; sample < FRAME_SAMPLES; ++sample)
                 excitation_frames[0][channel][sample] = (int16_t)random_u32();
             for (int tap = 0; tap < LPC_ORDER; ++tap) {
                 lpc_frames[0][channel][tap] = (int16_t)random_u32();
-                reconstructed_initial[channel][tap] = (int16_t)random_u32();
+                if (reset_history) reconstructed_initial[channel][tap] = (int16_t)random_u32();
             }
         }
 
-        for (int channel = 0; channel < CHANNELS; ++channel)
-            memcpy(reconstructed_scalar[channel], reconstructed_initial[channel], LPC_ORDER * sizeof(int16_t));
-        for (int tap = 0; tap < LPC_ORDER; ++tap)
+        if (reset_history) {
             for (int channel = 0; channel < CHANNELS; ++channel)
-                reconstructed_soa[tap][channel] = reconstructed_initial[channel][tap];
+                memcpy(reconstructed_scalar[channel], reconstructed_initial[channel], LPC_ORDER * sizeof(int16_t));
+            for (int tap = 0; tap < LPC_ORDER; ++tap)
+                for (int channel = 0; channel < CHANNELS; ++channel)
+                    reconstructed_soa[tap][channel] = reconstructed_initial[channel][tap];
+        }
 
         transpose_inputs(excitation_frames[0], lpc_frames[0], excitation_soa, lpc_soa);
         synthesize_scalar_aos(excitation_frames[0], lpc_frames[0], reconstructed_scalar);
@@ -202,8 +260,8 @@ int main(void) {
             }
         }
     }
-    printf("PASS: %d randomized 8-channel frames; PCM and persistent history match exactly.\n",
-           CORRECTNESS_TRIALS);
+    printf("PASS: %d reset and %d continuous 8-channel subframes; PCM and history match exactly.\n",
+           CORRECTNESS_TRIALS, STREAM_FRAMES);
 
     /* Prepare varied input frames so the compiler cannot hoist input transposes. */
     for (int frame = 0; frame < INPUT_FRAMES; ++frame) {
@@ -218,42 +276,16 @@ int main(void) {
         for (int tap = 0; tap < LPC_ORDER; ++tap)
             reconstructed_initial[channel][tap] = (int16_t)random_u32();
 
-    volatile uint64_t sink = 0;
+    puts("pair,first,scalar_ns,avx2_ns,speedup");
     for (int round = 0; round < BENCH_ROUNDS; ++round) {
-        for (int channel = 0; channel < CHANNELS; ++channel)
-            memcpy(reconstructed_scalar[channel], reconstructed_initial[channel], LPC_ORDER * sizeof(int16_t));
-
-        double start = cpu_seconds();
-        for (int iteration = 0; iteration < BENCH_ITERATIONS; ++iteration) {
-            const int frame = iteration & (INPUT_FRAMES - 1);
-            synthesize_scalar_aos(excitation_frames[frame], lpc_frames[frame], reconstructed_scalar);
-            for (int channel = 0; channel < CHANNELS; ++channel)
-                for (int sample = 0; sample < FRAME_SAMPLES; ++sample)
-                    output_scalar[channel][sample] = reconstructed_scalar[channel][LPC_ORDER + sample];
-            sink += (uint16_t)output_scalar[iteration & 7][iteration % FRAME_SAMPLES];
+        const int first = round % 2;
+        double times[2];
+        for (int leg = 0; leg < 2; ++leg) {
+            const int arm = first ^ leg;
+            times[arm] = benchmark(arm, excitation_frames, lpc_frames, reconstructed_initial);
         }
-        const double scalar_elapsed = cpu_seconds() - start;
-
-        for (int tap = 0; tap < LPC_ORDER; ++tap)
-            for (int channel = 0; channel < CHANNELS; ++channel)
-                reconstructed_soa[tap][channel] = reconstructed_initial[channel][tap];
-
-        start = cpu_seconds();
-        for (int iteration = 0; iteration < BENCH_ITERATIONS; ++iteration) {
-            const int frame = iteration & (INPUT_FRAMES - 1);
-            transpose_inputs(excitation_frames[frame], lpc_frames[frame], excitation_soa, lpc_soa);
-            synthesize_avx2_soa(excitation_soa, lpc_soa, reconstructed_soa);
-            transpose_output(reconstructed_soa, output_soa);
-            sink += (uint16_t)output_soa[iteration & 7][iteration % FRAME_SAMPLES];
-        }
-        const double avx2_elapsed = cpu_seconds() - start;
-
-        const double scalar_ns = scalar_elapsed * 1e9 / BENCH_ITERATIONS;
-        const double avx2_ns = avx2_elapsed * 1e9 / BENCH_ITERATIONS;
-        printf("round %d: scalar AoS %.1f ns/8ch-frame; AVX2 SoA + input/output transpose %.1f ns; speedup %.2fx\n",
-               round + 1, scalar_ns, avx2_ns, scalar_elapsed / avx2_elapsed);
+        printf("%d,%s,%.3f,%.3f,%.5f\n", round + 1, first ? "avx2" : "scalar",
+            times[0], times[1], times[0] / times[1]);
     }
-    printf("sink=%llu\n", (unsigned long long)sink);
-    puts("NOTE: decoder history stays in SoA across frames; this is not a full decoder benchmark.");
     return 0;
 }

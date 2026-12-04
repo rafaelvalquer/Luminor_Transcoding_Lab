@@ -1,6 +1,9 @@
 extern "C" {
 #include <bcg729/encoder.h>
 #include <bcg729/decoder.h>
+#ifdef LAB_DECODER_BATCH
+#include "decoder_batch.h"
+#endif
 }
 #include "luminor_runtime.h"
 #include "cpu.hpp"
@@ -284,6 +287,9 @@ struct Stats {
  Clock::time_point first_group{},last_completion{};
  Hist hist{},queue_hist{},service_hist{},wake_hist{};
  std::array<uint64_t,17> batch_hist{};
+#ifdef LAB_DECODER_BATCH
+ uint64_t decoder_batches=0,decoder_full_batches=0;
+#endif
  LumProfile profile{};
 };
 struct alignas(64) Live {std::atomic<uint64_t> frames{0},packets{0},late{0};};
@@ -366,6 +372,9 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  std::vector<std::vector<Channel*>> buckets(phases);for(size_t i=0;i<ch.size();i++)buckets[i%phases].push_back(&ch[i]);
  std::vector<Channel*> group;group.reserve(16);int bs=is_multi(c.backend)?c.batch:1;
  bool rt=c.mode=="realtime",forward=c.direction!="decode",reverse=c.direction!="encode";
+#ifdef LAB_DECODER_BATCH
+ if(reverse&&!scheduler)bs=std::min(c.batch, static_cast<int>(LUM_DECODE_BATCH_WIDTH));
+#endif
 #ifdef LAB_CANDIDATE
  const bool use_soa=c.backend=="avx2-soa"&&forward&&!scheduler;
  std::vector<std::vector<SoaGroup>> soa_groups;
@@ -455,13 +464,38 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
         if(c.pipeline=="full"){LUM_SCOPE(P_G711_IN);for(int k=0;k<80;k++)x->pcm[k]=decode711(a.a[k]);}
         else x->pcm=d.prepared_pcm[x->stream][x->offset];
        }
+#ifndef LAB_DECODER_BATCH
        if(reverse){
         PCM pcm;
         {LUM_SCOPE(P_DECODE);bcg729Decoder(x->dec.get(),a.b.data(),10,0,0,0,pcm.data());}
         if(c.pipeline=="full"){LUM_SCOPE(P_G711_OUT);for(int k=0;k<80;k++)x->out711[k]=encode711(pcm[k]);}
         else x->out711[0]=static_cast<uint8_t>(pcm[0]);
        }
+#endif
       }
+#ifdef LAB_DECODER_BATCH
+      if(reverse){
+       std::array<PCM, LUM_DECODE_BATCH_WIDTH> decoded;
+       std::array<LumDecodeLane, LUM_DECODE_BATCH_WIDTH> lanes;
+       for(int i=0;i<n;i++){
+        auto*channel=channels[i];
+        const auto& input=d.encoded[channel->stream][channel->offset];
+        lanes[i]={channel->dec.get(),input.b.data(),decoded[i].data()};
+       }
+       {LUM_SCOPE(P_DECODE);lum_decode_active_batch(lanes.data(),n);}
+       if(record){
+        ++st.decoder_batches;
+        st.decoder_full_batches+=(n==LUM_DECODE_BATCH_WIDTH);
+       }
+       if(c.pipeline=="full"){
+        LUM_SCOPE(P_G711_OUT);
+        for(int i=0;i<n;i++)
+         for(int k=0;k<80;k++)channels[i]->out711[k]=encode711(decoded[i][k]);
+       }else{
+        for(int i=0;i<n;i++)channels[i]->out711[0]=static_cast<uint8_t>(decoded[i][0]);
+       }
+      }
+#endif
       if(forward){
 #ifdef LAB_CANDIDATE
        if(soa)soa->encode();else
@@ -574,6 +608,9 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
  for(const auto& x:stats){
   s.enc+=x.enc;s.dec+=x.dec;s.packets+=x.packets;s.late+=x.late;s.expected+=x.expected;
   s.batches+=x.batches;s.lanes+=x.lanes;s.cpu+=x.cpu;s.hash^=x.hash;
+#ifdef LAB_DECODER_BATCH
+  s.decoder_batches+=x.decoder_batches;s.decoder_full_batches+=x.decoder_full_batches;
+#endif
   s.drain_packets+=x.drain_packets;s.max_ms=std::max(s.max_ms,x.max_ms);s.wakes+=x.wakes;
   s.timer_fallbacks+=x.timer_fallbacks;
   s.last_completion=std::max(s.last_completion,x.last_completion);
@@ -618,6 +655,9 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"measurement_start_ns\":"<<monotonic_ns(measured)
   <<",\"measurement_end_ns\":"<<monotonic_ns(completed)
   <<",\"batch_mean\":"<<(s.batches?double(s.lanes)/s.batches:0)
+#ifdef LAB_DECODER_BATCH
+  <<",\"decoder_batches\":"<<s.decoder_batches<<",\"decoder_full_batches\":"<<s.decoder_full_batches
+#endif
   <<",\"checksum\":";
  if(c.checksum&&!scheduler)std::cout<<"\""<<std::hex<<s.hash<<std::dec<<"\"";
  else std::cout<<"null";

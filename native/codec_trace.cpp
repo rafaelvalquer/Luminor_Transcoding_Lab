@@ -1,11 +1,16 @@
 extern "C" {
 #include <bcg729/decoder.h>
+#ifdef LAB_DECODER_BATCH
+#include "decoder_batch.h"
+#include "typedef.h"
+#endif
 #include <bcg729/encoder.h>
 }
 
 #include "luminor_runtime.h"
 #include "cpu.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
@@ -59,9 +64,36 @@ using Bitstream = std::array<uint8_t, 10>;
 using Encoder = std::unique_ptr<bcg729EncoderChannelContextStruct, decltype(&closeBcg729EncoderChannel)>;
 using Decoder = std::unique_ptr<bcg729DecoderChannelContextStruct, decltype(&closeBcg729DecoderChannel)>;
 
+#ifdef LAB_DECODER_BATCH
+std::size_t full_decoder_batches = 0;
+std::size_t checked_decoder_states = 0;
+
+void check_decoder_buffers(const bcg729DecoderChannelContextStruct& actual,
+                           const bcg729DecoderChannelContextStruct& expected) {
+    const auto same = [](const auto& a, const auto& b) {
+        return std::equal(std::begin(a), std::end(a), std::begin(b));
+    };
+    if (!same(actual.reconstructedSpeech, expected.reconstructedSpeech)
+        || !same(actual.excitationVector, expected.excitationVector)
+        || !same(actual.previousqLSP, expected.previousqLSP)
+        || !same(actual.previousGainPredictionError, expected.previousGainPredictionError)
+        || !same(actual.residualSignalBuffer, expected.residualSignalBuffer)
+        || !same(actual.scaledResidualSignalBuffer, expected.scaledResidualSignalBuffer)
+        || actual.previousIntPitchDelay != expected.previousIntPitchDelay
+        || actual.previousFrameIsActiveFlag != expected.previousFrameIsActiveFlag
+        || actual.CNGpseudoRandomSeed != expected.CNGpseudoRandomSeed) {
+        throw std::runtime_error("Decoder state differs from upstream");
+    }
+    ++checked_decoder_states;
+}
+#endif
+
 struct Channel {
     Encoder encoder;
     Decoder decoder{initBcg729DecoderChannel(), closeBcg729DecoderChannel};
+#ifdef LAB_DECODER_BATCH
+    Decoder oracle{initBcg729DecoderChannel(), closeBcg729DecoderChannel};
+#endif
     std::mt19937 random;
     Pcm pcm{};
     Bitstream bits{};
@@ -69,6 +101,9 @@ struct Channel {
     Channel(bool vad, uint32_t seed)
         : encoder(initBcg729EncoderChannel(vad), closeBcg729EncoderChannel), random(seed) {
         if (!encoder || !decoder) throw std::runtime_error("Codec allocation failed");
+#ifdef LAB_DECODER_BATCH
+        if (!oracle) throw std::runtime_error("Reference decoder allocation failed");
+#endif
     }
 
     void fill(int frame, int channel) {
@@ -89,14 +124,16 @@ struct Channel {
     }
 };
 
-void write_frame(std::ofstream& out, Channel& channel, uint8_t len, bool erased) {
+void decode_frame(bcg729DecoderChannelContextStruct* decoder, const Bitstream& bits,
+                  uint8_t len, bool erased, Pcm& decoded) {
     if (len != 0 && len != 2 && len != 10) throw std::runtime_error("Invalid G.729 frame length");
+    const auto* payload = erased || len == 0 ? nullptr : bits.data();
+    bcg729Decoder(decoder, payload, payload ? len : 0, erased, len < 10, 0, decoded.data());
+}
+
+void write_frame(std::ofstream& out, const Channel& channel, uint8_t len, const Pcm& decoded) {
     out.put(static_cast<char>(len));
     out.write(reinterpret_cast<const char*>(channel.bits.data()), len);
-
-    Pcm decoded{};
-    const auto* payload = erased || len == 0 ? nullptr : channel.bits.data();
-    bcg729Decoder(channel.decoder.get(), payload, payload ? len : 0, erased, len < 10, 0, decoded.data());
     for (int16_t sample : decoded) {
         const auto bits = static_cast<uint16_t>(sample);
         out.put(static_cast<char>(bits & 255));
@@ -145,9 +182,43 @@ void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint3
                 bcg729Encoder(channel.encoder.get(), channel.pcm.data(), channel.bits.data(), &lengths[i]);
             }
         }
+        std::array<Pcm, 16> decoded{};
+#ifdef LAB_DECODER_BATCH
+        std::array<LumDecodeLane, LUM_DECODE_BATCH_WIDTH> pending{};
+        unsigned active = 0;
+#endif
         for (int i = 0; i < count; ++i) {
             const bool erased = (frame + i * 3) % 47 == 31;
-            write_frame(out, channels[i], lengths[i], erased);
+#ifdef LAB_DECODER_BATCH
+            if (!erased && lengths[i] == 10) {
+                pending[active++] = {channels[i].decoder.get(), channels[i].bits.data(), decoded[i].data()};
+                if (active == pending.size()) {
+                    if (frame % 2) std::reverse(pending.begin(), pending.end());
+                    lum_decode_active_batch(pending.data(), active);
+                    ++full_decoder_batches;
+                    active = 0;
+                }
+                continue;
+            }
+#endif
+            decode_frame(channels[i].decoder.get(), channels[i].bits, lengths[i], erased, decoded[i]);
+        }
+#ifdef LAB_DECODER_BATCH
+        if (active) {
+            if (frame % 2) std::reverse(pending.begin(), pending.begin() + active);
+            lum_decode_active_batch(pending.data(), active);
+        }
+#endif
+        for (int i = 0; i < count; ++i) {
+#ifdef LAB_DECODER_BATCH
+            const bool erased = (frame + i * 3) % 47 == 31;
+            auto& channel = channels[i];
+            Pcm expected{};
+            decode_frame(channel.oracle.get(), channel.bits, lengths[i], erased, expected);
+            if (decoded[i] != expected) throw std::runtime_error("Decoder PCM differs from upstream");
+            check_decoder_buffers(*channel.decoder, *channel.oracle);
+#endif
+            write_frame(out, channels[i], lengths[i], decoded[i]);
         }
     }
 }
@@ -174,6 +245,11 @@ int main(int argc, char** argv) {
             }
         }
         out.close();
+#ifdef LAB_DECODER_BATCH
+        std::cout << "full decoder batches: " << full_decoder_batches << '\n';
+        std::cout << "decoder AVX2 batches: " << (lum_decode_batch_has_avx2() ? full_decoder_batches : 0) << '\n';
+        std::cout << "decoder states checked: " << checked_decoder_states << '\n';
+#endif
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';

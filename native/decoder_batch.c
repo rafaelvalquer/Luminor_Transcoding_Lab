@@ -196,12 +196,21 @@ static void finish_active_frame(bcg729DecoderChannelContextStruct *context)
         NB_LSP_COEFF * sizeof(word16_t));
 }
 
+int lum_decode_batch_has_avx2(void)
+{
+#ifdef LUM_DECODER_HAS_AVX2_KERNEL
+    return __builtin_cpu_supports("avx2") != 0;
+#else
+    return 0;
+#endif
+}
+
 void lum_decode_active_batch(const LumDecodeLane *lanes, unsigned count)
 {
     assert(count <= LUM_DECODE_BATCH_WIDTH);
     ActiveFrame frames[LUM_DECODE_BATCH_WIDTH];
 #ifdef LUM_DECODER_HAS_AVX2_KERNEL
-    const int use_soa = count == LUM_DECODE_BATCH_WIDTH && __builtin_cpu_supports("avx2");
+    const int use_soa = count == LUM_DECODE_BATCH_WIDTH && lum_decode_batch_has_avx2();
 #endif
 
     for (unsigned lane = 0; lane < count; ++lane) {

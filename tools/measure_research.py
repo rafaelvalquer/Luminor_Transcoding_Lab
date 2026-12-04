@@ -12,9 +12,9 @@ import subprocess
 import uuid
 
 if __package__:
-    from .compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
+    from .compiler_matrix import DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
 else:
-    from compiler_matrix import PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
+    from compiler_matrix import DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -122,8 +122,12 @@ def cases(group, machine):
         pitch_lto = [f'{family}-native-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_portable = [f'{family}-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
+        decoder_variants = (('o3', 'baseline-o3'), ('lto', 'baseline-lto-control'),
+                            ('native-lto', 'baseline-native-lto'))
+        decoder_cases = [f'{family}-{variant}' for family in DECODER_BATCH_FAMILIES
+                         for variant, _ in decoder_variants]
         pairs.update({case: (f'lab-{case}', 'baseline') for case in
-                      pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo})
+                      pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -138,7 +142,7 @@ def cases(group, machine):
                 + [('pitch-static-native-lto', case) for case in pitch_lto]
                 + [('baseline-o3', f'baseline-{variant}') for variant in
                    ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
-                + [('baseline-native-lto', case) for case in pitch_lto]
+                + [('baseline-native-lto', case) for case in pitch_lto + pulse_cases]
                 + [(control, case) for control in ('baseline-lto-control', 'fixed-wrap-lto')
                    for case in pitch_portable]
                 + [('baseline-lto-control', 'fixed-wrap-lto'),
@@ -152,7 +156,11 @@ def cases(group, machine):
                                        ('fused', 'first'), ('fused', 'compact'), ('fused', 'indexed'),
                                        ('compact', 'indexed'), ('fused', 'target'), ('fused', 'indexed-target'),
                                        ('indexed', 'indexed-target'), ('target', 'indexed-target'))]
-                + [('baseline-pgo-lto', case) for case in pitch_pgo])
+                + [('baseline-pgo-lto', case) for case in pitch_pgo]
+                + [(control, f'{family}-{variant}') for variant, control in decoder_variants
+                   for family in DECODER_BATCH_FAMILIES]
+                + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
+                   for variant, _ in decoder_variants])
     configs = {'one': {'calls': 200}, 'physical-fixed-total': {'calls': 200, 'workers': 2},
                'physical-fixed-per-worker': {'calls': 400, 'workers': 2},
                'smt-fixed-total': {'calls': 200, 'workers': 2, 'affinity': 'smt'},
@@ -201,6 +209,10 @@ def main():
 
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
     configs, contrasts = cases(args.group, machine)
+    if args.group == 'compiler' and args.direction is None:
+        if any(name.startswith('decoder-batch-') for name in args.case or ()):
+            parser.error('decoder batch comparisons require an explicit --direction')
+        configs = {name: conf for name, conf in configs.items() if not name.startswith('decoder-batch-')}
     if args.group == 'soa':
         configs['baseline']['binary'] = args.soa_control
     if args.case:
@@ -215,6 +227,7 @@ def main():
          {'avx512f', 'avx512bw', 'avx512vl'} <= instructions))}
     if not machine['avx2']:
         unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-'))
+        unavailable_isa.update(name for name in configs if name.startswith('decoder-batch-avx2-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -284,6 +297,8 @@ def main():
                 process.check_returncode()
                 events = [json.loads(line) for line in process.stdout.splitlines()]
                 metrics = next(event for event in events if event.pop('type', None) == 'result')
+                if name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
+                    raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):
                     raise RuntimeError(f"{trial_id}: {config['affinity']} affinity could not be applied")

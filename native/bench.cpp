@@ -185,6 +185,20 @@ struct Channel {
  explicit Channel(int i,bool codec=true):enc(codec?initBcg729EncoderChannel(0):nullptr,closeBcg729EncoderChannel),
   dec(codec?initBcg729DecoderChannel():nullptr,closeBcg729DecoderChannel),stream(i%12),offset((i*37)%400){}
 };
+#ifdef LAB_DECODER_PERSISTENT
+struct DecodeGroup {
+ std::vector<Channel*> channels;
+ std::array<PCM,LUM_DECODE_BATCH_WIDTH> decoded;
+ std::array<LumDecodeLane,LUM_DECODE_BATCH_WIDTH> lanes{};
+ LumDecodeHistory history{};
+
+ DecodeGroup(std::vector<Channel*>::const_iterator begin,std::vector<Channel*>::const_iterator end)
+     :channels(begin,end){
+  for(size_t i=0;i<channels.size();i++)
+   lanes[i]={channels[i]->dec.get(),nullptr,decoded[i].data()};
+ }
+};
+#endif
 static unsigned engine_flags(const std::string& name){
  if(name=="avx2-pitch")return LUM_PITCH;
  if(name=="avx2-fixed")return LUM_FIXED;
@@ -311,6 +325,9 @@ struct Stats {
 #ifdef LAB_DECODER_BATCH
  uint64_t decoder_batches=0,decoder_full_batches=0;
 #endif
+#ifdef LAB_DECODER_PERSISTENT
+ uint64_t decoder_cached_history_hits=0;
+#endif
  LumProfile profile{};
 };
 struct alignas(64) Live {std::atomic<uint64_t> frames{0},packets{0},late{0};};
@@ -396,6 +413,19 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
 #ifdef LAB_DECODER_BATCH
  if(reverse&&!scheduler)bs=std::min(c.batch, static_cast<int>(LUM_DECODE_BATCH_WIDTH));
 #endif
+#ifdef LAB_DECODER_PERSISTENT
+ std::vector<std::vector<DecodeGroup>> decode_groups(phases);
+ if(reverse&&!scheduler){
+  for(int phase=0;phase<phases;phase++){
+   const auto& bucket=buckets[phase];
+   auto& groups=decode_groups[phase];
+   // Each group's lane output pointers refer to storage in the group itself.
+   groups.reserve((bucket.size()+bs-1)/bs);
+   for(size_t off=0;off<bucket.size();off+=bs)
+    groups.emplace_back(bucket.begin()+off,bucket.begin()+std::min(bucket.size(),off+bs));
+  }
+ }
+#endif
 #ifdef LAB_CANDIDATE
  const bool use_soa=c.backend=="avx2-soa"&&forward&&!scheduler;
  std::vector<std::vector<SoaGroup>> soa_groups;
@@ -463,10 +493,15 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
 #ifdef LAB_CANDIDATE
     SoaGroup* soa=use_soa?&soa_groups[phase][off/bs]:nullptr;
     if(!soa)
+#elif defined(LAB_DECODER_PERSISTENT)
+    DecodeGroup* persistent=reverse&&!scheduler?&decode_groups[phase][off/bs]:nullptr;
+    if(!persistent)
 #endif
     {LUM_SCOPE(P_SCHED);group.clear();for(int i=0;i<n;i++)group.push_back(bucket[off+i]);}
 #ifdef LAB_CANDIDATE
     const auto& channels=soa?soa->channels:group;
+#elif defined(LAB_DECODER_PERSISTENT)
+    const auto& channels=persistent?persistent->channels:group;
 #else
     const auto& channels=group;
 #endif
@@ -496,6 +531,15 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
       }
 #ifdef LAB_DECODER_BATCH
       if(reverse){
+#ifdef LAB_DECODER_PERSISTENT
+       for(int i=0;i<n;i++){
+        const auto*channel=channels[i];
+        persistent->lanes[i].payload=d.encoded[channel->stream][channel->offset].b.data();
+       }
+       const int hit=lum_decode_active_batch_cached(persistent->lanes.data(),n,&persistent->history);
+       if(record)st.decoder_cached_history_hits+=hit;
+       const auto& decoded=persistent->decoded;
+#else
        std::array<PCM, LUM_DECODE_BATCH_WIDTH> decoded;
        std::array<LumDecodeLane, LUM_DECODE_BATCH_WIDTH> lanes;
        for(int i=0;i<n;i++){
@@ -504,6 +548,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
         lanes[i]={channel->dec.get(),input.b.data(),decoded[i].data()};
        }
        lum_decode_active_batch(lanes.data(),n);
+#endif
        if(record){
         ++st.decoder_batches;
         st.decoder_full_batches+=(n==LUM_DECODE_BATCH_WIDTH);
@@ -638,6 +683,9 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
 #ifdef LAB_DECODER_BATCH
   s.decoder_batches+=x.decoder_batches;s.decoder_full_batches+=x.decoder_full_batches;
 #endif
+#ifdef LAB_DECODER_PERSISTENT
+  s.decoder_cached_history_hits+=x.decoder_cached_history_hits;
+#endif
   s.drain_packets+=x.drain_packets;s.max_ms=std::max(s.max_ms,x.max_ms);s.wakes+=x.wakes;
   s.timer_fallbacks+=x.timer_fallbacks;
   s.last_completion=std::max(s.last_completion,x.last_completion);
@@ -684,6 +732,9 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"batch_mean\":"<<(s.batches?double(s.lanes)/s.batches:0)
 #ifdef LAB_DECODER_BATCH
   <<",\"decoder_batches\":"<<s.decoder_batches<<",\"decoder_full_batches\":"<<s.decoder_full_batches
+#endif
+#ifdef LAB_DECODER_PERSISTENT
+  <<",\"decoder_cached_history_hits\":"<<s.decoder_cached_history_hits
 #endif
   <<",\"checksum\":";
  if(c.checksum&&!scheduler)std::cout<<"\""<<std::hex<<s.hash<<std::dec<<"\"";

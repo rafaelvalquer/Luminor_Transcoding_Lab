@@ -16,6 +16,12 @@ typedef struct {
     int16_t *pcm;
 } LumDecodeLane;
 
+typedef struct {
+    bcg729DecoderChannelContextStruct *contexts[LUM_DECODE_BATCH_WIDTH];
+    int16_t samples[10][LUM_DECODE_BATCH_WIDTH];
+    int valid;
+} LumDecodeHistory;
+
 /* Returns whether this build can execute the eight-lane synthesis on this CPU. */
 int lum_decode_batch_has_avx2(void);
 
@@ -23,6 +29,11 @@ int lum_decode_batch_has_avx2(void);
  * initialized context, a 10-byte G.729 payload, and an 80-sample PCM output.
  * Use bcg729Decoder for SID, comfort noise, and erased frames. */
 void lum_decode_active_batch(const LumDecodeLane *lanes, unsigned count);
+
+/* Preserve synthesis history across calls with the same lanes. Initialize the
+ * cache to zero and clear valid if an associated context advances outside
+ * this entry point, is reset, or is destroyed. Returns one for a history hit. */
+int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, LumDecodeHistory *history);
 
 #ifdef __cplusplus
 }

@@ -91,14 +91,20 @@ def main():
     parser.add_argument('--itu-decoder', required=True, type=Path)
     parser.add_argument('--engine', required=True, action='append', type=engine_arg,
                         help='first engine is the lab bit-exact reference')
+    parser.add_argument('--approximate-encoder', action='append', default=[], metavar='ENGINE',
+                        help='characterize encoder differences for this candidate')
     parser.add_argument('--report', required=True, type=Path)
     args = parser.parse_args()
     engines = dict(args.engine)
     if len(engines) < 2 or len(engines) != len(args.engine):
         parser.error('Provide a reference and at least one candidate, with distinct names')
+    approximate = set(args.approximate_encoder)
+    if approximate - set(list(engines)[1:]):
+        parser.error('Approximate encoder names must be candidates')
     with TemporaryDirectory() as temp:
         rows = [trial(path, engines, args.ffmpeg, args.itu_encoder, args.itu_decoder, Path(temp)) for path in args.audio]
     report = {'lab_reference': next(iter(engines)),
+              'approximate_encoders': sorted(approximate),
               'ffmpeg': run(args.ffmpeg, '-version').splitlines()[0].decode() if args.ffmpeg else None,
               'engine_sha256': {name: sha256(binary.read_bytes()) for name, binary in engines.items()},
               'itu_encoder_sha256': sha256(args.itu_encoder.read_bytes()),
@@ -108,8 +114,8 @@ def main():
         json.dump(report, output, indent=2)
         output.write('\n')
     print(f'{len(rows)} utterances, {sum(row["frames"] for row in rows)} frames')
-    return int(any(not data['lab_encode']['exact'] or not data['lab_decode_itu']['exact']
-                   for row in rows for data in row['results'].values()))
+    return int(any(not data['lab_decode_itu']['exact'] or (name not in approximate and not data['lab_encode']['exact'])
+                   for row in rows for name, data in row['results'].items()))
 
 
 if __name__ == '__main__':

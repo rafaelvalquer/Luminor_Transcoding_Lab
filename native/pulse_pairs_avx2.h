@@ -167,4 +167,15 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_avx2(const int16_t row_corr
                                   best, 0, phi_ranges, 0);
 }
 
+#ifdef LUM_PULSE_BOUNDS_COUNTER
+__attribute__((target("avx2")))
+static inline LumPulseWinner lum_pulse_pairs_bounded_count_avx2(const int16_t row_corr[8], const int16_t col_corr[8],
+    const int32_t row_energy[8], const int32_t col_energy[8], const int32_t block[8][8], int row_start, int col_start,
+    LumPulseWinner best, const LumPulseRange phi_ranges[8], unsigned *pruned)
+{
+    return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
+                                  best, 0, phi_ranges, pruned);
+}
+#endif
+
 #endif

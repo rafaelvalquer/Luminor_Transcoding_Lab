@@ -214,7 +214,12 @@ static double benchmark(int arm,
     return (monotonic_seconds() - start) * 1e9 / BENCH_ITERATIONS;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    const int check_only = argc == 2 && strcmp(argv[1], "--check-only") == 0;
+    if (argc != 1 && !check_only) {
+        fprintf(stderr, "Usage: %s [--check-only]\n", argv[0]);
+        return 2;
+    }
     __builtin_cpu_init();
     if (!__builtin_cpu_supports("avx2")) {
         puts("SKIP: AVX2 is not available on this CPU.");
@@ -288,6 +293,7 @@ int main(void) {
     }
     printf("PASS: %d reset and %d continuous 8-channel subframes; PCM and history match exactly.\n",
            CORRECTNESS_TRIALS, STREAM_FRAMES);
+    if (check_only) return 0;
 
     /* Prepare varied input frames so the compiler cannot hoist input transposes. */
     for (int frame = 0; frame < INPUT_FRAMES; ++frame) {

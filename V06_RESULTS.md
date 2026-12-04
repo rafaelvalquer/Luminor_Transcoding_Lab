@@ -32,3 +32,7 @@ No Xeon, B1 e Fused ficaram sem capacidade sustentável confirmada em três repe
 No Ryzen, a síntese em pares ganhou 8,70% [6,89%, 10,35%] de CPU no decoder frente a Native+LTO e apresentou resultado bidirecional inconclusivo. A validação inclui estados, Annex A e o corpus ampliado de 28.625 quadros. [EXP-075](experiments/EXP-075-decoder-synthesis-pairs.md)
 
 No diagnóstico do Xeon com 40 chamadas, o timer adaptativo consumiu mais CPU que o nativo na mesma prioridade. Em ambas as políticas, Fused teve um ensaio com atraso em três repetições de 20 s. [EXP-077](experiments/EXP-077-xeon-jitter-policy.md)
+
+A poda exata descartou 22,07% a 25,14% das linhas nos corpora de voz. No Xeon, acrescentou 2,11% de CPU em encode e 1,82% no bidirecional frente a Fused. Fused segue como candidato no Xeon. [EXP-073](experiments/EXP-073-exact-pulse-row-bounds.md)
+
+No Ryzen, Indexed Target escalou 14,29× em 16 núcleos físicos e 16,57× com 32 workers. O piloto RTPengine confirmou a troca da biblioteca e o rollback em contêiner. O bitstream G.729 da build upstream com LTO divergiu do pacote Debian. [EXP-078](experiments/EXP-078-ryzen-ccd-smt.md) · [EXP-080](experiments/EXP-080-rtpengine-loopback-abi.md)

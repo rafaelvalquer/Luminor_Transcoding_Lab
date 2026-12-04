@@ -121,10 +121,15 @@ def main():
                         help='first engine is the lab reference for cross-build comparisons')
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--require-itu-match', action='store_true')
+    parser.add_argument('--approximate-encoder', action='append', default=[], metavar='ENGINE',
+                        help='characterize encoder differences for this candidate')
     args = parser.parse_args()
     engines = dict(args.engine)
     if len(engines) != len(args.engine):
         parser.error('engine names must be unique')
+    approximate = set(args.approximate_encoder)
+    if approximate - set(list(engines)[1:]):
+        parser.error('Approximate encoder names must be candidates')
     digest = sha256(args.archive.read_bytes())
     if digest != ARCHIVE_SHA256:
         parser.error(f'unexpected archive SHA-256 {digest}')
@@ -133,6 +138,7 @@ def main():
         'archive_sha256': digest,
         'reference_engine': next(iter(engines)),
         'engines': {name: sha256(path.read_bytes()) for name, path in engines.items()},
+        'approximate_encoders': sorted(approximate),
         'cases': [],
     }
     with ZipFile(args.archive) as archive, tempfile.TemporaryDirectory() as directory:
@@ -165,7 +171,9 @@ def main():
         json.dump(report, output, indent=2)
         output.write('\n')
     results = [result for case in report['cases'] for result in case['matches'].values()]
-    if any(r['engine_reference'] is not None and not r['engine_reference']['exact'] for r in results):
+    if any(r['engine_reference'] is not None and not r['engine_reference']['exact']
+           for case in report['cases'] for name, r in case['matches'].items()
+           if case['direction'] != 'encode' or name not in approximate):
         return 1
     if args.require_itu_match and any(not r['itu']['exact'] for r in results):
         return 1

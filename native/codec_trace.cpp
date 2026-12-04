@@ -67,6 +67,9 @@ using Decoder = std::unique_ptr<bcg729DecoderChannelContextStruct, decltype(&clo
 #ifdef LAB_DECODER_BATCH
 std::size_t full_decoder_batches = 0;
 std::size_t checked_decoder_states = 0;
+#ifdef LAB_DECODER_PERSISTENT
+std::size_t cached_decoder_batches = 0;
+#endif
 
 void check_decoder_buffers(const bcg729DecoderChannelContextStruct& actual,
                            const bcg729DecoderChannelContextStruct& expected) {
@@ -145,6 +148,9 @@ void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint3
     std::vector<Channel> channels;
     channels.reserve(count);
     for (int i = 0; i < count; ++i) channels.emplace_back(vad, seed + 7919 * i);
+#ifdef LAB_DECODER_PERSISTENT
+    std::array<LumDecodeHistory, 2> decoder_history{};
+#endif
 #ifdef LAB_CANDIDATE
     LuminorSoaBatch soa{};
     if (engine.soa) {
@@ -186,6 +192,20 @@ void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint3
 #ifdef LAB_DECODER_BATCH
         std::array<LumDecodeLane, LUM_DECODE_BATCH_WIDTH> pending{};
         unsigned active = 0;
+#ifdef LAB_DECODER_PERSISTENT
+        std::size_t group_index = 0;
+        const bool reverse_lanes = (frame / 8) % 2 != 0;
+#else
+        const bool reverse_lanes = frame % 2 != 0;
+#endif
+        const auto decode_pending = [&] {
+            if (reverse_lanes) std::reverse(pending.begin(), pending.begin() + active);
+#ifdef LAB_DECODER_PERSISTENT
+            cached_decoder_batches += lum_decode_active_batch_cached(pending.data(), active, &decoder_history.at(group_index++));
+#else
+            lum_decode_active_batch(pending.data(), active);
+#endif
+        };
 #endif
         for (int i = 0; i < count; ++i) {
             const bool erased = (frame + i * 3) % 47 == 31;
@@ -193,21 +213,20 @@ void run_sequence(std::ofstream& out, Backend engine, int count, bool vad, uint3
             if (!erased && lengths[i] == 10) {
                 pending[active++] = {channels[i].decoder.get(), channels[i].bits.data(), decoded[i].data()};
                 if (active == pending.size()) {
-                    if (frame % 2) std::reverse(pending.begin(), pending.end());
-                    lum_decode_active_batch(pending.data(), active);
+                    decode_pending();
                     ++full_decoder_batches;
                     active = 0;
                 }
                 continue;
             }
+#ifdef LAB_DECODER_PERSISTENT
+            for (auto& history : decoder_history) history.valid = 0;
+#endif
 #endif
             decode_frame(channels[i].decoder.get(), channels[i].bits, lengths[i], erased, decoded[i]);
         }
 #ifdef LAB_DECODER_BATCH
-        if (active) {
-            if (frame % 2) std::reverse(pending.begin(), pending.begin() + active);
-            lum_decode_active_batch(pending.data(), active);
-        }
+        if (active) decode_pending();
 #endif
         for (int i = 0; i < count; ++i) {
 #ifdef LAB_DECODER_BATCH
@@ -249,6 +268,9 @@ int main(int argc, char** argv) {
         std::cout << "full decoder batches: " << full_decoder_batches << '\n';
         std::cout << "decoder AVX2 batches: " << (lum_decode_batch_has_avx2() ? full_decoder_batches : 0) << '\n';
         std::cout << "decoder states checked: " << checked_decoder_states << '\n';
+#ifdef LAB_DECODER_PERSISTENT
+        std::cout << "decoder cached history hits: " << cached_decoder_batches << '\n';
+#endif
 #endif
         return 0;
     } catch (const std::exception& failure) {

@@ -181,7 +181,8 @@ def validate_plan(path, allowed_targets):
 
 
 def run_matrix(args, source, output, cc, cxx, env):
-    if (args.matrix_benchmark and args.family and all(f.startswith("decoder-batch-") for f in args.family)
+    decoder_prefixes = ("decoder-batch-", "postfilter-residual-avx2")
+    if (args.matrix_benchmark and args.family and all(f.startswith(decoder_prefixes) for f in args.family)
             and not set(args.matrix_direction or ()).intersection({"decode", "both"})):
         raise ValueError("Decoder-only benchmarks require --matrix-direction decode or both")
     work = source / "build" / "compiler-matrix"
@@ -229,7 +230,7 @@ def run_matrix(args, source, output, cc, cxx, env):
                 raise ValueError("No validated builds match the paired compiler benchmark")
             def command_for(direction):
                 cases = [case for case in selected
-                         if direction in {"decode", "both"} or not case.startswith("decoder-batch-")]
+                         if direction in {"decode", "both"} or not case.startswith(decoder_prefixes)]
                 if not cases:
                     raise ValueError(f"No validated builds match the {direction} benchmark")
                 return [*command, *(part for case in cases for part in ("--case", case))]

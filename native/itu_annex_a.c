@@ -7,6 +7,10 @@
 #ifdef LAB_DECODER_BATCH
 #include "decoder_batch.h"
 #endif
+#ifdef LUM_PULSE_BOUNDS_COUNTER
+#include <inttypes.h>
+void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned);
+#endif
 
 enum { FRAME_SAMPLES = 80, PCM_BYTES = 160, PAYLOAD_BYTES = 10 };
 
@@ -41,6 +45,9 @@ static int decode(FILE *input, FILE *output) {
 #ifdef LAB_DECODER_BATCH
     LumDecodeLane lanes[LUM_DECODE_BATCH_WIDTH];
     int16_t decoded[LUM_DECODE_BATCH_WIDTH][FRAME_SAMPLES];
+#ifdef LAB_DECODER_PERSISTENT
+    LumDecodeHistory history = {0};
+#endif
     int initialized = 0;
     for (; initialized < LUM_DECODE_BATCH_WIDTH; ++initialized) {
         bcg729DecoderChannelContextStruct *context = initBcg729DecoderChannel();
@@ -68,11 +75,18 @@ static int decode(FILE *input, FILE *output) {
         const uint8_t erased = frame[0];
 #ifdef LAB_DECODER_BATCH
         if (erased) {
+#ifdef LAB_DECODER_PERSISTENT
+            history.valid = 0;
+#endif
             for (int lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane)
                 bcg729Decoder(lanes[lane].context, NULL, 0, 1, 0, 0, decoded[lane]);
         } else {
             for (int lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) lanes[lane].payload = frame + 1;
+#ifdef LAB_DECODER_PERSISTENT
+            lum_decode_active_batch_cached(lanes, LUM_DECODE_BATCH_WIDTH, &history);
+#else
             lum_decode_active_batch(lanes, LUM_DECODE_BATCH_WIDTH);
+#endif
         }
         /* Replicate the official stream across lanes to exercise the full batch. */
         for (int lane = 1; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
@@ -116,7 +130,15 @@ int main(int argc, char **argv) {
         fclose(input);
         return 1;
     }
-    const int ok = strcmp(argv[1], "encode") == 0 ? encode(input, output) : decode(input, output);
+    const int encoding = strcmp(argv[1], "encode") == 0;
+    const int ok = encoding ? encode(input, output) : decode(input, output);
+#ifdef LUM_PULSE_BOUNDS_COUNTER
+    if (ok && encoding) {
+        uint64_t offered, pruned;
+        lum_fixed_pulse_bound_counts(&offered, &pruned);
+        fprintf(stderr, "pulse_rows_offered=%" PRIu64 " pulse_rows_pruned=%" PRIu64 "\n", offered, pruned);
+    }
+#endif
     const int output_status = fclose(output);
     fclose(input);
     if (!ok || output_status) fputs("Annex A stream processing failed\n", stderr);

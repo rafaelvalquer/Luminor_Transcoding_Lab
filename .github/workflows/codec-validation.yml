@@ -1,0 +1,65 @@
+name: Codec validation
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/v06-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC
+            cc: gcc
+            cxx: g++
+          - name: Clang
+            cc: clang
+            cxx: clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/prepare.py
+      - name: Exact and approximate differential traces
+        run: >-
+          python3 tools/compiler_matrix.py --jobs 2 --variant o3
+          --cc ${{ matrix.cc }} --cxx ${{ matrix.cxx }}
+          --family baseline --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
+          --family pulse-pairs-bounded --family fixed-g1-rcm --characterize-approximate
+      - name: Strict ASan and UBSan for the isolated synthesis kernel
+        run: |
+          ${{ matrix.cc }} -O1 -g -DLUM_TEST_SYNTHESIS_PAIRS -fsanitize=address,undefined \
+            -fno-sanitize-recover=all research/prototypes/decoder_synthesis_soa_avx2.c -o build/lpc-check
+          build/lpc-check --check-only
+
+  windows:
+    name: Windows MinGW GCC
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+      - run: python tools/prepare.py
+      - name: Exact and approximate differential traces
+        run: >-
+          python tools/compiler_matrix.py --jobs 2 --variant o3
+          --family baseline --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
+          --family pulse-pairs-bounded --family fixed-g1-rcm --characterize-approximate

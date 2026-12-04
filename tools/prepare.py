@@ -270,10 +270,26 @@ _Static_assert(L_SUBFRAME == LUM_RCM_SUBFRAME, "Fixed-G1-RCM size must match the
 #endif
 ''' + vector)
 
+def add_postfilter_residual(source):
+    source = replace(source, '#include "g729FixedPointMath.h"', '''#include "g729FixedPointMath.h"
+#ifdef LUM_POSTFILTER_RESIDUAL_AVX2
+#include "postfilter_residual_avx2.h"
+_Static_assert(L_SUBFRAME == 40 && NB_LSP_COEFF == 10, "unexpected residual filter geometry");
+#endif''')
+    anchor = '\tfor (i=0; i<L_SUBFRAME; i++) {\n\t\tword32_t acc = SSHL((word32_t)reconstructedSpeech[i], 12);'
+    return replace(source, anchor, '''#ifdef LUM_POSTFILTER_RESIDUAL_AVX2
+\tif (__builtin_cpu_supports("avx2")) {
+\t\tlum_postfilter_residual_avx2(reconstructedSpeech, LPGammaNCoefficients, residualSignal, scaledResidualSignal);
+\t} else
+#endif
+''' + anchor)
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
     shutil.copytree(base, tree)
+    postfilter = tree / 'src' / 'postFilter.c'
+    postfilter.write_text(add_postfilter_residual(postfilter.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
     replacements = {
         'adaptativeCodebookSearch.c': [
             ('MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j])',
@@ -331,6 +347,13 @@ def make_fixed_wrap(base, tree):
     source = hoist_fixed_track_energy(source, row_access=True)
     source = '''#ifdef LUM_PULSE_PAIRS
 #include "pulse_pairs_avx2.h"
+#endif
+#ifdef LUM_PULSE_BOUNDS_COUNTER
+static _Thread_local uint64_t pulse_rows_offered, pulse_rows_pruned;
+void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
+    *offered = pulse_rows_offered;
+    *pruned = pulse_rows_pruned;
+}
 #endif
 #ifdef LUM_FIXED_TARGET_AVX2
 #include "fixed_target_avx2.h"
@@ -394,7 +417,13 @@ def make_fixed_wrap(base, tree):
 \t\t\t\t\trow_energy[k] = ADD32(energyM2M3Max, ADD32(Phi[i][i], ADD32(Phi[i][m2], Phi[i][m3])));
 \t\t\t\t}
 \t\t\t\tLumPulseWinner init = { m3TrackCorrelationSquare, m3TrackEnergy, m0, m1 };
-#ifdef LUM_PULSE_BOUNDS
+#if defined(LUM_PULSE_BOUNDS_COUNTER)
+\t\t\t\tunsigned pruned = 0;
+\t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_bounded_count_avx2(row_corr, col_corr, row_energy, energyM1Base,
+\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, track_ranges[row_start], &pruned);
+\t\t\t\tpulse_rows_offered += 8;
+\t\t\t\tpulse_rows_pruned += pruned;
+#elif defined(LUM_PULSE_BOUNDS)
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_bounded_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, track_ranges[row_start]);
 #else

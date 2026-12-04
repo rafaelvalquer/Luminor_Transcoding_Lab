@@ -275,14 +275,28 @@ def add_postfilter_residual(source):
 #ifdef LUM_POSTFILTER_RESIDUAL_AVX2
 #include "postfilter_residual_avx2.h"
 _Static_assert(L_SUBFRAME == 40 && NB_LSP_COEFF == 10, "unexpected residual filter geometry");
+#ifdef LUM_VALIDATE_POSTFILTER_RESIDUAL
+#include "postfilter_residual_real.h"
+#endif
 #endif''')
     anchor = '\tfor (i=0; i<L_SUBFRAME; i++) {\n\t\tword32_t acc = SSHL((word32_t)reconstructedSpeech[i], 12);'
-    return replace(source, anchor, '''#ifdef LUM_POSTFILTER_RESIDUAL_AVX2
-\tif (__builtin_cpu_supports("avx2")) {
+    source = replace(source, anchor, '''#ifdef LUM_POSTFILTER_RESIDUAL_AVX2
+\tint use_residual_avx2 = __builtin_cpu_supports("avx2");
+#ifdef LUM_VALIDATE_POSTFILTER_RESIDUAL
+\tif (lum_force_residual_scalar) use_residual_avx2 = 0;
+#endif
+\tif (use_residual_avx2) {
 \t\tlum_postfilter_residual_avx2(reconstructedSpeech, LPGammaNCoefficients, residualSignal, scaledResidualSignal);
 \t} else
 #endif
 ''' + anchor)
+    after = '\t/*** Compute the maximum correlation on scaledResidualSignal'
+    return replace(source, after, '''#if defined(LUM_POSTFILTER_RESIDUAL_AVX2) && defined(LUM_VALIDATE_POSTFILTER_RESIDUAL)
+\tlum_check_postfilter_residual(reconstructedSpeech, LPGammaNCoefficients, residualSignal,
+\t\tscaledResidualSignal, subframeIndex, use_residual_avx2);
+#endif
+
+''' + after)
 
 def make_fixed_wrap(base, tree):
     if tree.exists():

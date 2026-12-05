@@ -55,3 +55,15 @@ Os dez braços passaram no mesmo trace de PCM, bitstream e estado. O contraste u
 | fixed-wrap e pares | | 2,168 | 6,792 | 1,19% |
 
 C7 gastou 0,55% mais CPU que C4 no contraste pareado bidirecional. C8 gastou 1,77% mais que C7. Esses resultados exploratórios priorizam C4 no próximo ensaio de prazos e mantêm C7 como alternativa para confirmação. A comparação apresenta o comportamento medido no Windows e não determina o melhor conjunto no Docker. [Dados brutos e manifestos](evidence/exp-083-ryzen-triage.zip)
+
+## Confirmação bidirecional no Xeon
+
+O snapshot limpo `9ec84df` mediu dez rodadas com B1, C7 e C8. Cada braço rodou por 120 s após 15 s de aquecimento, com LTO portátil, 200 chamadas PCMA, ptime de 20 ms, mesmo WAV e um worker na CPU lógica 0. O gate conferiu PCM, bitstream e estado contra bcg729 antes do benchmark.
+
+| Braço | CPU mediana µs/quadro | Vazão mediana quadros/s | Economia pareada de CPU vs B1, IC95% |
+|---|---:|---:|---:|
+| B1 | 12,327 | 81.108 | Referência |
+| C7 | 11,450 | 87.324 | 6,90% [6,65%, 7,56%] |
+| C8 | 11,426 | 87.501 | 7,46% [7,05%, 7,77%] |
+
+C8 poupou 0,51% de CPU frente a C7 na mediana pareada, com IC95% de −0,32% a 0,73%. O ganho isolado do cache ficou inconclusivo. C7 é o candidato inicial para o próximo ensaio Xeon com pacing. Ambas as combinações permanecem experimentais até verificar prazos, ocupação e estabilidade. [Dados brutos da confirmação](evidence/exp-083-xeon-confirmation.zip)

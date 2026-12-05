@@ -27,5 +27,6 @@
 | EXP-088 | `codex/v061-exp088` | Capacidade sustentável no Ryzen | [Protocolo](../experiments/EXP-088-ryzen-realtime-capacity.md). Worker placement, três gates de prazo e confirmação de 30 minutos |
 | EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 | EXP-090 | `1d5c733`, `14383de` | Síntese AVX2 para lotes parciais | [Triagem com pacing e throughput](../experiments/EXP-090-partial-decoder-synthesis.md). Economia de 7,09% e 8,02% no decode com lotes de quatro e seis |
+| EXP-091 | `codex/v061-exp091` | Síntese de curto prazo do pós-filtro | [Gate e contrastes](../experiments/EXP-091-batched-postfilter-synthesis.md). Trace O3 passou com 3.250 lotes AVX2. Triagem cronometrada pendente |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

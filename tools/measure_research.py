@@ -265,6 +265,8 @@ def cases(group, machine):
                    for variant, _ in decoder_variants]
                 + [(f'postfilter-residual-avx2-pairs-{variant}', f'postfilter-residual-avx2-partial-{variant}')
                    for variant, _ in decoder_variants]
+                + [(f'postfilter-residual-avx2-pairs-{variant}', f'postfilter-residual-avx2-short-term-{variant}')
+                   for variant, _ in decoder_variants]
                 + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
                    for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')

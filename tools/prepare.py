@@ -338,13 +338,65 @@ def add_postfilter_stage_profile(source):
                          f'\tlum_enter(&stage, {phase});\n#endif\n{anchor}')
     return replace(source, '\treturn;\n}', '#ifdef LUM_POSTFILTER_STAGES\n\tlum_exit(&stage);\n#endif\n\treturn;\n}')
 
+
+def split_postfilter_synthesis(source):
+    source = replace(source, '#include "g729FixedPointMath.h"', '''#include "g729FixedPointMath.h"
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+#include "postfilter_batch.h"
+#endif''')
+    signature = '''void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16_t *LPCoefficients, word16_t *reconstructedSpeech, int16_t intPitchDelay, int subframeIndex,
+\t\tword16_t *postFilteredSignal)'''
+    source = replace(source, signature, '''#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+void lum_prepare_postfilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16_t *LPCoefficients,
+\t\tword16_t *reconstructedSpeech, int16_t intPitchDelay, int subframeIndex, LumPostFilterInput *input)
+#else
+''' + signature + '\n#endif')
+    coefficients = '\tword16_t LPGammaDCoefficients[NB_LSP_COEFF]; /* in Q12 */'
+    source = replace(source, coefficients, '''#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+\tword16_t *LPGammaDCoefficients = input->coefficients;
+#else
+''' + coefficients + '\n#endif')
+    tilt_and_gain = '''\tword16_t tiltCompensatedSignal[L_SUBFRAME]; /* in Q0 */
+\tword16_t gainScalingFactor; /* in Q12 */
+\tuword32_t shortTermFilteredResidualSignalSquareSum = 0;'''
+    source = replace(source, tilt_and_gain, '''#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+\tword16_t *tiltCompensatedSignal = input->tilt;
+#else
+''' + tilt_and_gain + '\n#endif')
+    # Close preparation immediately after the long-term memory update.
+    boundary = '''\tdecoderChannelContext->longTermFilteredResidualSignal[-1] = decoderChannelContext->longTermFilteredResidualSignal[L_SUBFRAME-1];'''
+    source = replace(source, boundary, boundary + '''
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+}
+
+void lum_finish_postfilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16_t *reconstructedSpeech,
+\t\tint subframeIndex, word16_t *postFilteredSignal)
+{
+\tint i;
+\tword16_t gainScalingFactor; /* in Q12 */
+\tuword32_t shortTermFilteredResidualSignalSquareSum = 0;
+#else''')
+    synthesis = '\tsynthesisFilter(tiltCompensatedSignal, LPGammaDCoefficients, decoderChannelContext->shortTermFilteredResidualSignal);'
+    source = replace(source, synthesis, synthesis + '\n#endif')
+    return source + '''
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+''' + signature + '''
+{
+\tLumPostFilterInput input;
+\tlum_prepare_postfilter(decoderChannelContext, LPCoefficients, reconstructedSpeech, intPitchDelay, subframeIndex, &input);
+\tsynthesisFilter(input.tilt, input.coefficients, decoderChannelContext->shortTermFilteredResidualSignal);
+\tlum_finish_postfilter(decoderChannelContext, reconstructedSpeech, subframeIndex, postFilteredSignal);
+}
+#endif
+'''
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
     shutil.copytree(base, tree)
     postfilter = tree / 'src' / 'postFilter.c'
     source = add_postfilter_residual(postfilter.read_text(encoding='utf-8'))
-    postfilter.write_text(add_postfilter_stage_profile(source), encoding='utf-8', newline='\n')
+    postfilter.write_text(split_postfilter_synthesis(add_postfilter_stage_profile(source)), encoding='utf-8', newline='\n')
     replacements = {
         'adaptativeCodebookSearch.c': [
             ('MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j])',

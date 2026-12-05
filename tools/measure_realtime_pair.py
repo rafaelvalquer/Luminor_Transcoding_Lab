@@ -24,6 +24,8 @@ def main():
     parser.add_argument('--affinity', choices=('physical', 'smt', 'none'), default='physical')
     parser.add_argument('--cpus', help='Explicit logical CPU list shared by both arms')
     parser.add_argument('--screen-seconds', type=int, default=5)
+    parser.add_argument('--warmup', type=int, default=1)
+    parser.add_argument('--law', choices=('pcma', 'pcmu'), default='pcma')
     parser.add_argument('--confirm-seconds', type=int, default=30)
     parser.add_argument('--confirm-repetitions', type=int, default=3)
     args = parser.parse_args()
@@ -32,6 +34,8 @@ def main():
         parser.error('Invalid loads or CPU budget')
     if not 1 <= args.screen_seconds <= 3600 or not 5 <= args.confirm_seconds <= 3600 or not 1 <= args.confirm_repetitions <= 10:
         parser.error('Invalid screen or confirmation duration/repetition count')
+    if not 0 <= args.warmup <= 120:
+        parser.error('Warmup must be between 0 and 120 seconds')
     if args.cpus and args.affinity == 'none':
         parser.error('Explicit CPUs require pinned affinity')
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
@@ -41,15 +45,15 @@ def main():
 
     def run(stage, name, calls, rep, seconds):
         nonlocal corpus, cpu_ids
-        command = [str(engines[name]), '--backend', 'baseline', '--mode', 'realtime', '--law', 'pcma',
+        command = [str(engines[name]), '--backend', 'baseline', '--mode', 'realtime', '--law', args.law,
                    '--direction', 'both', '--timer', 'native', '--traffic', 'staggered', '--ptime', '20',
                    '--audio', 'wav', '--wav', str(args.wav.resolve()), '--wav-spread', '1',
                    '--calls', str(calls), '--workers', str(args.workers), '--affinity', args.affinity,
-                   '--seconds', str(seconds), '--warmup', '1', '--seed', '174']
+                   '--seconds', str(seconds), '--warmup', str(args.warmup), '--seed', '174']
         if args.cpus:
             command += ['--cpus', args.cpus]
         log = args.output / f'{stage}-{calls}-{rep}-{name}.jsonl'
-        proc = subprocess.run(command, capture_output=True, text=True, timeout=seconds + 40)
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=seconds + args.warmup + 40)
         log.write_text(proc.stdout + proc.stderr, encoding='utf-8')
         proc.check_returncode()
         event = next(e for e in map(json.loads, proc.stdout.splitlines()) if e['type'] == 'result')
@@ -103,6 +107,7 @@ def main():
                 'wav_sha256': digest(args.wav), 'cpu_budget': args.cpu_budget, 'screen_seconds': args.screen_seconds,
                 'confirmation_seconds': args.confirm_seconds, 'repetitions': 3,
                 'confirmation_repetitions': args.confirm_repetitions, 'workers': args.workers,
+                'warmup_seconds': args.warmup, 'law': args.law,
                 'affinity': args.affinity, 'requested_cpus': args.cpus, 'offered_calls': loads}
     (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     screen = {calls: sample('screen', calls, args.screen_seconds, 3) for calls in loads}

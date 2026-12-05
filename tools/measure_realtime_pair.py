@@ -43,7 +43,6 @@ def main():
         parser.error('Explicit CPUs require pinned affinity')
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
     spread = {'baseline': args.worker_phase == 'spread', 'candidate': args.worker_phase != 'sync'}
-    args.output.mkdir(parents=True, exist_ok=args.resume)
     corpus = None
     cpu_ids = None
 
@@ -140,6 +139,7 @@ def main():
         if not manifest_path.is_file() or json.loads(manifest_path.read_text(encoding='utf-8')) != manifest:
             parser.error('Existing manifest must match this run before resuming')
     else:
+        args.output.mkdir(parents=True)
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     screen = {calls: sample('screen', calls, args.screen_seconds, 3) for calls in loads}
     validation = {}

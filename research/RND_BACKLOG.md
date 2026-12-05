@@ -9,7 +9,7 @@
 | P4 | Fixed-G1-RCM N=2/3/4/5 | N=2/3/4 reprovados no [EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md). N=5 implementado no [EXP-096](../experiments/EXP-096-fixed-g1-rcm-n5.md) | Medir N=5 em fala limpa e ruidosa, interoperabilidade e CPU |
 | P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused. EXP-092 encontrou baixa incidência em voz real | Retomar com um piso de energia mais seletivo e evidência de cobertura |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
-| P6 | Síntese de curto prazo em lote, EXP-091 | Gate O3/Native+LTO e voz passaram. Triagem contra EXP-081 positiva | B1 direto, composição com encoder, Xeon e pacing |
+| P6 | Síntese de curto prazo em lote, EXP-091 | Gate O3/Native+LTO e voz passaram. Triagem contra EXP-081 positiva | No Xeon, 4,82% contra B1 no bidirecional. Composição com encoder, Ryzen B1 direto e pacing |
 | P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | Gates de código passaram | Pacing dos lotes parciais e custo líquido da integração AGC |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. Ryzen em teste | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
 | P7 | Distribuir fases, EXP-095 | Contagem e checksum conferidos | Comparar filas e prazos com o mesmo executável nos dois braços |

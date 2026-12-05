@@ -16,3 +16,5 @@
 - **EXP-094 experimental.** Os testes diferenciais passaram nas três plataformas. Meça o custo dos lotes parciais e do encoder combinado antes de avançar. [Protocolo](../experiments/EXP-094-partial-postfilter-synthesis.md)
 - **EXP-095 experimental.** A distribuição de fases preservou contagem e checksum. O contraste isolado usa o mesmo binário nos dois braços. [Protocolo](../experiments/EXP-095-worker-phase-offsets.md)
 - **EXP-097 validado como primitiva.** O oráculo inclui o ganho final e o bypass por lane. O custo líquido depende da integração com síntese e dispersão. [Protocolo](../experiments/EXP-097-postfilter-agc-recurrence.md)
+
+- **EXP-093 confirma B1 por carga.** LTO portátil permanece B1 bidirecional no Xeon. Native+PGO é a referência de decode na grade com voz. A síntese de curto prazo segue para a composição e medição de prazos. [Relatório](../experiments/EXP-093-xeon-voice-pgo.md)

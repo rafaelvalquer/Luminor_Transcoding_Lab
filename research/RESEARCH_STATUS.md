@@ -23,3 +23,5 @@ A confirmação de prazos continua sem capacidade sustentável no Xeon. B1 e C7 
 O EXP-092 observou o limiar para descartar passagens completas da busca de pulsos. O trace e os vetores passaram, e a incidência de descarte previsto ficou abaixo de 0,34% nos dois corpora de voz. [EXP-092](../experiments/EXP-092-whole-pass-bound.md)
 
 O EXP-096 adicionou N=5 à grade Fixed-G1-RCM, com 125 combinações por subquadro sem fallback. Interoperabilidade, CPU e qualidade de fala seguem pendentes. [EXP-096](../experiments/EXP-096-fixed-g1-rcm-n5.md)
+
+A matriz com voz do EXP-093 manteve LTO portátil como B1 bidirecional no Xeon. Native+PGO liderou o decode entre os controles. A síntese de curto prazo LTO economizou 22,12% no decode contra esse controle de direção e 4,82% no bidirecional contra LTO portátil upstream. [EXP-093](../experiments/EXP-093-xeon-voice-pgo.md)

@@ -1,4 +1,6 @@
 import json
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 import subprocess
 import sys
@@ -34,7 +36,8 @@ class RealtimePairResumeTests(unittest.TestCase):
             completed = output / 'screen-1-1-baseline.jsonl'
             self.assertEqual(completed.read_text(encoding='utf-8'), raw)
             with patch.object(sys, 'argv', [*arguments, '--resume']), \
-                    patch.object(measure_realtime_pair.subprocess, 'run', return_value=process) as run:
+                    patch.object(measure_realtime_pair.subprocess, 'run', return_value=process) as run, \
+                    redirect_stdout(StringIO()):
                 measure_realtime_pair.main()
             self.assertEqual(run.call_count, 5)
             self.assertEqual(completed.read_text(encoding='utf-8'), raw)
@@ -42,7 +45,13 @@ class RealtimePairResumeTests(unittest.TestCase):
             self.assertEqual(len(summary['screen']['1']['baseline']), 3)
             self.assertEqual(summary['confirmed_sustainable_calls'], {'baseline': None, 'candidate': None})
             with patch.object(sys, 'argv', [*arguments, '--resume', '--law', 'pcmu']), \
-                    patch.object(measure_realtime_pair.subprocess, 'run') as run:
+                    patch.object(measure_realtime_pair.subprocess, 'run') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    measure_realtime_pair.main()
+                run.assert_not_called()
+            comparison = [str(output.parent / 'phase'), '--worker-phase', 'compare']
+            with patch.object(sys, 'argv', [*arguments, '--output', *comparison]), \
+                    patch.object(measure_realtime_pair.subprocess, 'run') as run, redirect_stderr(StringIO()):
                 with self.assertRaises(SystemExit):
                     measure_realtime_pair.main()
                 run.assert_not_called()

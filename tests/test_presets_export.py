@@ -1,5 +1,5 @@
 import unittest,sys,pathlib,json,io,csv,zipfile,threading
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 import xml.etree.ElementTree as ET
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 import server,presets,export_results
@@ -25,6 +25,23 @@ class PresetTests(unittest.TestCase):
    tasks,skipped=server.resolve_suite(request,machine)
   self.assertEqual(tasks[0]['config']['engines'],target)
   self.assertEqual(skipped,[])
+ def test_postfilter_preset_requires_decoder_and_codec_pipeline(self):
+  config=presets.BY_ID['exp-postfilter-short-term']['config']
+  for overrides in ({'direction':'encode'},{'pipeline':'scheduler'}):
+   with self.subTest(overrides=overrides),self.assertRaisesRegex(ValueError,'Decoder em lote exige'):
+    server.validate({**config,**overrides})
+ def test_research_record_preserves_validated_source(self):
+  config=server.validate(presets.BY_ID['exp-ryzen-c4']['config'])
+  engine=config['engines'][1]
+  row={'ready':True,'commit':'validated-source','sha256':'validated-binary',
+       'classification':'experimental','trace_frames':21504}
+  process=Mock(stdout=['{"type":"result"}'],wait=Mock(return_value=0))
+  with patch.dict(server.STATE,{'results':[]},clear=False),patch('server.subprocess.Popen',return_value=process),\
+       patch('server.clock_snapshot'),patch('server.info',return_value={'research':{engine:row}}),\
+       patch('server.git_commit',return_value='running-checkout'),patch('server.save_result'):
+   server.CANCEL.clear()
+   record=server.run_one(config,engine,200,1,'run','suite','preset')
+  self.assertEqual((record['commit'],record['build_sha256']),('validated-source','validated-binary'))
  def test_queue_rotation(self):
   c=server.validate({'engines':['baseline','scalar','avx2-pitch'],'repeat':3,'calls':10});seen=[];server.CANCEL.clear()
   with patch('server.run_one',side_effect=lambda c,e,n,r,*args:seen.append((r,e))):server.execute_case(c,'test','suite','preset')

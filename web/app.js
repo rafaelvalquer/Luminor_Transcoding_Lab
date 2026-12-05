@@ -390,14 +390,17 @@ function updateEngineAvailability() {
     if (!machine) return;
     const available = form.profile.checked ? machine.profiles : machine.engines;
     for (const input of form.querySelectorAll('[name=engines]')) {
-        const decoder = input.value.startsWith('decoder-batch-');
+        const decoder = input.value.startsWith('decoder-batch-') || input.value.startsWith('postfilter-residual-avx2-');
+        const schedulerOnly = form.pipeline.value === 'scheduler';
+        const combined = input.value.startsWith('pulse-pairs-') && input.value.includes('-decoder-');
         const supportsPipeline = decoder
             ? form.direction.value !== 'encode' && form.pipeline.value === 'full'
-            : !codecControl() || singleChannelEngines.has(input.value) || input.value.startsWith('baseline-');
+            : (!schedulerOnly || !combined)
+                && (!codecControl() || singleChannelEngines.has(input.value) || input.value.startsWith('baseline-'));
         input.disabled = !available?.includes(input.value) || !supportsPipeline;
         if (input.disabled) input.checked = false;
         input.title = !supportsPipeline ? (decoder ? 'Selecione decode ou bidirecional no pipeline completo'
-            : 'Esta etapa exige uma engine compatível com canal único')
+            : schedulerOnly ? 'Selecione uma etapa que execute o codec' : 'Esta etapa exige uma engine compatível com canal único')
             : input.disabled ? 'Build ausente ou validação não aprovada' : '';
     }
 }
@@ -422,8 +425,80 @@ function applyPreset(preset) {
     }
     form.scrollIntoView({behavior: 'smooth', block: 'start'});
 }
-function renderPresets(){let n=$('presetlist');clear(n);for(let p of catalog.presets){let c=p.config,row=document.createElement('div');row.className='presetcard';let unavailable=c.workers>(machine?.logical_cpus||1);if(unavailable)row.classList.add('disabled');let cb=document.createElement('input');cb.type='checkbox';cb.id='preset-'+p.id;cb.checked=selected.has(p.id);cb.disabled=unavailable;cb.onchange=()=>{cb.checked?selected.add(p.id):selected.delete(p.id);updateEstimate()};let l=document.createElement('label');l.htmlFor=cb.id;let title=document.createElement('strong');title.textContent=p.name;let desc=document.createElement('small');desc.textContent=p.description;let par=document.createElement('small');par.textContent=`${c.calls} calls · ${c.workers} worker(s) · ${c.seconds}s + ${c.warmup}s · ${c.repeat}x · batch ${c.batch}`+(unavailable?' · CPU insuficiente':'');l.append(title,desc,par);let b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Editar';b.disabled=unavailable;b.onclick=()=>applyPreset(p);row.append(cb,l,b);n.append(row)}}
-function updateEstimate(){let seconds=0,runs=0,count=0,hasSweep=false;try{let o=overrides();for(let p of catalog.presets){if(!selected.has(p.id)||p.config.workers>(machine?.logical_cpus||1))continue;let c={...p.config,...o},avail=c.profile?machine?.profiles:machine?.engines;let n=c.engines.filter(e=>avail?.includes(e)).length;if(!n)continue;count++;runs+=n*c.repeat;seconds+=n*c.repeat*(c.seconds+c.warmup);hasSweep||=c.sweep}text('suitecount',`${count} presets selecionados`);text('suite-estimate',`${runs} execuções${hasSweep?' (mínimo; busca variável)':''} · ${fmt(seconds/60,1)} min de medição + warm-up`);$('runsuite').disabled=activeSuite||!machine?.build_ready||!runs;text('suiteerror','')}catch(e){$('runsuite').disabled=true;text('suiteerror',e.message)}}
+function presetStatus(preset) {
+    const config = preset.config;
+    const available = config.profile ? machine?.profiles : machine?.engines;
+    const count = config.engines.filter(engine => available?.includes(engine)).length;
+    const reason = config.workers > (machine?.logical_cpus || 1) ? 'CPU insuficiente'
+        : preset.matched && count !== config.engines.length ? 'Builds do par indisponíveis' : '';
+    return {reason, count: reason ? 0 : count};
+}
+
+function renderPresets() {
+    const container = $('presetlist');
+    clear(container);
+    for (const preset of catalog.presets) {
+        const c = preset.config;
+        const {reason} = presetStatus(preset);
+        const row = document.createElement('div');
+        row.className = reason ? 'presetcard disabled' : 'presetcard';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.id = 'preset-' + preset.id;
+        input.checked = selected.has(preset.id);
+        input.disabled = Boolean(reason);
+        input.onchange = () => {
+            if (input.checked) selected.add(preset.id);
+            else selected.delete(preset.id);
+            updateEstimate();
+        };
+        const label = document.createElement('label');
+        label.htmlFor = input.id;
+        const title = document.createElement('strong');
+        title.textContent = preset.name;
+        const description = document.createElement('small');
+        description.textContent = preset.description;
+        const parameters = document.createElement('small');
+        parameters.textContent = `${c.calls} calls · ${c.workers} worker(s) · ${c.seconds}s + ${c.warmup}s · ${c.repeat}x · batch ${c.batch}`;
+        if (reason) parameters.textContent += ' · ' + reason;
+        label.append(title, description, parameters);
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'secondary';
+        edit.textContent = 'Editar';
+        edit.disabled = Boolean(reason);
+        edit.onclick = () => applyPreset(preset);
+        row.append(input, label, edit);
+        container.append(row);
+    }
+}
+
+function updateEstimate() {
+    let seconds = 0;
+    let runs = 0;
+    let count = 0;
+    let hasSweep = false;
+    try {
+        const overridesForSuite = overrides();
+        for (const preset of catalog.presets) {
+            if (!selected.has(preset.id)) continue;
+            const {count: engines} = presetStatus(preset);
+            if (!engines) continue;
+            const c = {...preset.config, ...overridesForSuite};
+            count++;
+            runs += engines * c.repeat;
+            seconds += engines * c.repeat * (c.seconds + c.warmup);
+            hasSweep ||= c.sweep;
+        }
+        text('suitecount', `${count} presets selecionados`);
+        text('suite-estimate', `${runs} execuções${hasSweep ? ' (mínimo; busca variável)' : ''} · ${fmt(seconds / 60, 1)} min de medição + warm-up`);
+        $('runsuite').disabled = activeSuite || !machine?.build_ready || !runs;
+        text('suiteerror', '');
+    } catch (error) {
+        $('runsuite').disabled = true;
+        text('suiteerror', error.message);
+    }
+}
 async function initPresets(){catalog=await api('/api/presets');let n=$('suitebuttons');for(let suite of catalog.suites){let b=document.createElement('button');b.type='button';b.className='secondary small';b.textContent=suite.name;b.onclick=()=>{for(let x of n.querySelectorAll('button'))x.classList.remove('active');b.classList.add('active');selectSuite(suite.ids)};n.append(b)}for(let [name,ids] of [['Todos',catalog.presets.map(p=>p.id)],['Limpar',[]]]){let b=document.createElement('button');b.type='button';b.className='secondary small';b.textContent=name;b.onclick=()=>selectSuite(ids);n.append(b)}for(let k of ['seconds','warmup','repeat','seed'])$('suite-'+k).oninput=updateEstimate;selectSuite(catalog.suites[0].ids)}
 $('runsuite').onclick=async()=>{try{text('suiteerror','');let r=await post('/api/suite',{ids:[...selected],overrides:overrides(),micro:$('suite-micro').checked});activeSuite=true;lastResultsKey='';updateEstimate();if(r.skipped?.length)text('suiteerror','Alguns backends ou presets foram ignorados: '+r.skipped.join(' | '));await poll()}catch(e){text('suiteerror',e.message)}};
 let suiteControlBusy = false;
@@ -483,9 +558,7 @@ function renderQueue(state) {
         node.append(item);
     }
 
-    const valid = catalog.presets.some(preset => selected.has(preset.id)
-        && preset.config.workers <= machine?.logical_cpus
-        && preset.config.engines.some(engine => (preset.config.profile ? machine?.profiles : machine?.engines)?.includes(engine)));
+    const valid = catalog.presets.some(preset => selected.has(preset.id) && presetStatus(preset).count > 0);
     const overridesValid = ['seconds', 'warmup', 'repeat', 'seed'].every(key => $('suite-' + key).checkValidity());
     $('runsuite').disabled = activeSuite || !machine?.build_ready || !valid || !overridesValid;
 }

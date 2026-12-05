@@ -108,8 +108,11 @@ def validate(raw):
         d['wav']=name
     engines=raw.get('engines',['baseline','avx2-single','avx2-multi'])
     if not isinstance(engines,list) or not engines or len(engines)>len(BACKENDS) or any(x not in BACKENDS for x in engines):raise ValueError('Selecione engines válidas')
-    if any(name.startswith('decoder-batch-') for name in engines) and (d['direction']=='encode' or d['pipeline']!='full'):
+    decoder_only=('decoder-batch-','postfilter-residual-avx2-')
+    if any(name.startswith(decoder_only) for name in engines) and (d['direction']=='encode' or d['pipeline']!='full'):
         raise ValueError('Decoder em lote exige decode ou bidirecional no pipeline completo')
+    if d['pipeline']=='scheduler' and any(name.startswith('pulse-pairs-') and '-decoder-' in name for name in engines):
+        raise ValueError('Engines combinadas exigem processamento de codec')
     d['engines']=list(dict.fromkeys(engines)); d['profile']=bool(raw.get('profile',False)); d['sweep']=bool(raw.get('sweep',False)); d['max_calls']=raw.get('max_calls',d['calls'])
     if not isinstance(d['max_calls'],int) or not d['calls']<=d['max_calls']<=20000:raise ValueError('Limite de chamadas inválido')
     if d['sweep'] and (d['mode']!='realtime' or d['profile'] or d['pipeline']!='full' or not d['telemetry']):
@@ -180,10 +183,13 @@ def run_one(c,engine,calls,rep,run_id,suite_id,preset_name):
         result.pop('type',None);r={'id':uuid.uuid4().hex,'run_id':run_id,'timestamp':dt.datetime.now(dt.timezone.utc).isoformat(),'version':VERSION,'environment':ENVIRONMENT,'suite_id':suite_id,'preset_name':preset_name,'engine':engine,'calls':calls,'repeat':rep,'clock_before':clock_before,'clock_after':clock_snapshot(),'config':{k:v for k,v in c.items() if k!='engines'},'machine':info(),'metrics':result}
         if engine in RESEARCH_ENGINES:
             research=r['machine']['research'][engine]
+            if not research['ready']:
+                raise RuntimeError(f'{engine}: build diverge do manifesto de validação')
             r.update(commit=research['commit'],build_sha256=research['sha256'],
                      qualification=research['classification'],trace_frames=research['trace_frames'])
-        r['commit']=git_commit()
-        r['build_sha256']=file_sha256(exe)
+        else:
+            r['commit']=git_commit()
+            r['build_sha256']=file_sha256(exe)
         if c['wav']:r['dataset_sha256']=file_sha256(DATA/c['wav'])
         # sustainable = measured deadlines and <85% worker budget; no external network claim
         r['sustainable']=not c['profile'] and c['mode']=='realtime' and c['pipeline']=='full' and result['missing']==0 and result['late']==0 and result['cpu_percent_workers']<=85 and all(w['cpu_percent']<=85 and (not c['affinity'] or w.get('pinned')) for w in result['workers'])

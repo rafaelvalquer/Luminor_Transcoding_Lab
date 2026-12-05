@@ -3,7 +3,7 @@
 #include "fixed_wrap.h"
 #include <stdbool.h>
 
-enum { LUM_RCM_SUBFRAME = 40, LUM_RCM_TRACKS = 4, LUM_RCM_KEEP = 4 };
+enum { LUM_RCM_SUBFRAME = 40, LUM_RCM_TRACKS = 4, LUM_RCM_MIN_KEEP = 2, LUM_RCM_MAX_KEEP = 4 };
 
 typedef struct {
     int position;
@@ -18,8 +18,9 @@ static inline bool lum_rcm_better(int32_t square, int32_t energy, int32_t best_s
  * can keep the Annex A search on degenerate energies. Output is unchanged on failure. */
 static inline bool lum_fixed_g1_rcm(const int16_t correlation[LUM_RCM_SUBFRAME],
                                     const int32_t phi[LUM_RCM_SUBFRAME][LUM_RCM_SUBFRAME],
-                                    int selected[LUM_RCM_TRACKS]) {
-    LumRcmPulse top[LUM_RCM_TRACKS][LUM_RCM_KEEP];
+                                    int selected[LUM_RCM_TRACKS], int keep) {
+    if (keep < LUM_RCM_MIN_KEEP || keep > LUM_RCM_MAX_KEEP) return false;
+    LumRcmPulse top[LUM_RCM_TRACKS][LUM_RCM_MAX_KEEP];
     int count[LUM_RCM_TRACKS] = {0};
     LumRcmPulse pivot = {0, -1, 1};
     int pivot_track = 0;
@@ -36,7 +37,7 @@ static inline bool lum_fixed_g1_rcm(const int16_t correlation[LUM_RCM_SUBFRAME],
 
         /* Strict updates retain ascending sample position on singleton ties. */
         int rank = count[track];
-        if (rank == LUM_RCM_KEEP) {
+        if (rank == keep) {
             --rank;
             const LumRcmPulse last = top[track][rank];
             if (!lum_rcm_better(pulse.square, pulse.energy, last.square, last.energy)) continue;
@@ -53,13 +54,13 @@ static inline bool lum_fixed_g1_rcm(const int16_t correlation[LUM_RCM_SUBFRAME],
     }
 
     int free_track[LUM_RCM_TRACKS - 1];
-    int positions[LUM_RCM_TRACKS - 1][LUM_RCM_KEEP];
-    uint32_t with_pivot[LUM_RCM_TRACKS - 1][LUM_RCM_KEEP];
+    int positions[LUM_RCM_TRACKS - 1][LUM_RCM_MAX_KEEP];
+    uint32_t with_pivot[LUM_RCM_TRACKS - 1][LUM_RCM_MAX_KEEP];
     int free_count = 0;
     for (int track = 0; track < LUM_RCM_TRACKS; ++track) {
         if (track == pivot_track) continue;
         free_track[free_count] = track;
-        for (int rank = 0; rank < LUM_RCM_KEEP; ++rank) {
+        for (int rank = 0; rank < keep; ++rank) {
             const LumRcmPulse pulse = top[track][rank];
             positions[free_count][rank] = pulse.position;
             with_pivot[free_count][rank] = (uint32_t)pulse.energy + (uint32_t)phi[pivot.position][pulse.position];
@@ -69,15 +70,15 @@ static inline bool lum_fixed_g1_rcm(const int16_t correlation[LUM_RCM_SUBFRAME],
 
     int winner[LUM_RCM_TRACKS - 1] = {0};
     int32_t best_square = -1, best_energy = 1;
-    for (int a = 0; a < LUM_RCM_KEEP; ++a) {
+    for (int a = 0; a < keep; ++a) {
         const int pa = positions[0][a];
         const uint32_t ea = (uint32_t)pivot.energy + with_pivot[0][a];
         const int32_t ca = (int32_t)correlation[pivot.position] + correlation[pa];
-        for (int b = 0; b < LUM_RCM_KEEP; ++b) {
+        for (int b = 0; b < keep; ++b) {
             const int pb = positions[1][b];
             const uint32_t eb = ea + with_pivot[1][b] + (uint32_t)phi[pa][pb];
             const int32_t cb = ca + correlation[pb];
-            for (int c = 0; c < LUM_RCM_KEEP; ++c) {
+            for (int c = 0; c < keep; ++c) {
                 const int pc = positions[2][c];
                 const int32_t energy = lum_signed32(eb + with_pivot[2][c] +
                     (uint32_t)phi[pa][pc] + (uint32_t)phi[pb][pc]);

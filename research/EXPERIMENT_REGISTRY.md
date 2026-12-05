@@ -19,4 +19,6 @@
 | EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
 | EXP-081 | `c6aee2b` | Resíduo AVX2 do pós-filtro | [Triagem exata](../experiments/EXP-081-postfilter-residual-avx2.md). Economia de CPU em decode no Xeon, bidirecional inconclusivo. Ablações e confirmação pendentes |
 
+| EXP-084 | `d1b2a1c`, `codex/v061-exp084` | Matemática e qualidade | [Fixed-G1-RCM N=2/3/4](../experiments/EXP-084-fixed-g1-rcm-width.md). Grade e protocolo implementados, medições pendentes |
+
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

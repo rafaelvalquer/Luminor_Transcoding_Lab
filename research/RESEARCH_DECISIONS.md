@@ -6,3 +6,4 @@
 - **B2 por arquitetura e carga.** A promoção depende de medir o pipeline e a capacidade sustentável com qualidade e estados preservados.
 - **Recuperação v0.6.1.** Preservar a árvore medida de integração, reparar os cinco conflitos e exigir CI no commit candidato. Os seis diagnósticos UBSan upstream são registrados por operação. B0 continua upstream, com fixed-wrap em família própria. [Auditoria](../V061_INTEGRATION_RECOVERY.md)
 - **EXP-081 experimental.** A triagem LTO portátil do Xeon isolou o resultado do braço que incorpora o resíduo. As ablações de aritmética modular e de composição com pares precedem a confirmação e uma eventual promoção. [Relatório](../experiments/EXP-081-postfilter-residual-avx2.md)
+- **EXP-084 aproximado.** A grade preserva N=4 na família histórica e trata N=2 e N=3 como hipóteses separadas. O protocolo perceptual congelado e a interoperabilidade condicionam qualquer avanço. [Relatório](../experiments/EXP-084-fixed-g1-rcm-width.md)

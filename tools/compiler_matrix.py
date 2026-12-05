@@ -24,7 +24,7 @@ PULSE_PAIRS_FAMILIES = (
     "pulse-pairs-indexed-target", "pulse-pairs-bounded",
 )
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
-APPROXIMATE_FAMILIES = ("fixed-g1-rcm",)
+APPROXIMATE_FAMILIES = ("fixed-g1-rcm", "fixed-g1-rcm-n2", "fixed-g1-rcm-n3")
 FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES, *APPROXIMATE_FAMILIES)
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",

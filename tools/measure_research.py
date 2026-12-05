@@ -235,6 +235,12 @@ def main():
             parser.error('Approximate encoders require --direction encode or both')
         configs.update({name: {'binary': f'lab-{name}', 'backend': 'baseline'} for name in approximate})
         contrasts.extend((control, name) for name, control in approximate.items())
+        for variant in variants:
+            reference = f'fixed-g1-rcm-{variant}'
+            if reference in approximate:
+                contrasts.extend((reference, name) for name in (f'fixed-g1-rcm-n2-{variant}',
+                                                                f'fixed-g1-rcm-n3-{variant}')
+                                 if name in approximate)
     decoder_prefixes = ('decoder-batch-', 'postfilter-residual-')
     if args.group == 'compiler' and args.direction not in ('decode', 'both'):
         if any(name.startswith(decoder_prefixes) for name in args.case or ()):

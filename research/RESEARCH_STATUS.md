@@ -11,3 +11,5 @@ No Ryzen, Indexed Target Native+LTO ganhou 2,45% no bidirecional na triagem cont
 O kernel LPC com pares ganhou 8,70% no decoder do Ryzen frente a Native+LTO. O histórico persistente passou nos testes de estado. O pós-filtro domina a amostra instrumentada do decoder e orienta a próxima hipótese exata. [EXP-075](../experiments/EXP-075-decoder-synthesis-pairs.md) · [EXP-079](../experiments/EXP-079-decoder-persistent-history.md)
 
 A poda exata preservou a referência e custou mais CPU que Fused no Xeon. Fixed-G1-RCM manteve a interoperabilidade, com scores perceptuais pendentes. O piloto RTPengine passou ABI, tráfego e rollback e detectou uma diferença de bitstream entre o pacote Debian e uma build upstream LTO. [EXP-072](../experiments/EXP-072-fixed-g1-rcm-n4.md) · [EXP-073](../experiments/EXP-073-exact-pulse-row-bounds.md) · [EXP-080](../experiments/EXP-080-rtpengine-loopback-abi.md)
+
+O EXP-084 adiciona N=2 e N=3 à grade aproximada Fixed-G1-RCM e conserva N=4 para comparação direta. Os ensaios de desempenho e qualidade da grade permanecem pendentes. [EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md)

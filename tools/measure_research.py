@@ -12,9 +12,11 @@ import subprocess
 import uuid
 
 if __package__:
+    from .linux_scheduler_counters import snapshot as scheduler_snapshot, trial_delta as scheduler_delta
     from .compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
                                   POSTFILTER_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
 else:
+    from linux_scheduler_counters import snapshot as scheduler_snapshot, trial_delta as scheduler_delta
     from compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
                                  POSTFILTER_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
 
@@ -72,12 +74,15 @@ def cases(group, machine):
         contrasts = []
         for ptime, traffic, workers, work in ((10, 'aligned', 1, 0), (20, 'staggered', 1, 0),
                                               (20, 'staggered', 2, 200), (40, 'aligned', 2, 200)):
+            if workers > machine.get('logical_cpus', 1):
+                continue
+            affinity = 'smt' if workers > machine.get('physical_cores', 1) else 'physical'
             scenario = f'{ptime}ms-{traffic}-{workers}w-work{work}'
             for timer in ('sleep', 'native', 'hybrid', 'adaptive', 'busy'):
                 name = f'{scenario}-{timer}'
                 configs[name] = {'pipeline': 'scheduler', 'mode': 'realtime', 'timer': timer,
                                  'ptime': ptime, 'traffic': traffic, 'workers': workers,
-                                 'scheduler_work': work, 'checksum': False}
+                                 'scheduler_work': work, 'checksum': False, 'affinity': affinity}
                 if timer != 'native':
                     contrasts.append((f'{scenario}-native', name))
         return configs, contrasts
@@ -326,8 +331,10 @@ def main():
                 for key, value in config.items():
                     command += ['--' + key.replace('_', '-'), str(int(value) if type(value) is bool else value)]
                 trial_id = f'{rep:02}-{name}'
+                scheduler_before = scheduler_snapshot() if args.group == 'scheduler' else None
                 process = subprocess.run(command, capture_output=True, text=True,
                                          timeout=args.seconds + args.warmup + 40)
+                scheduler_after = scheduler_snapshot() if scheduler_before is not None else None
                 (directory / (trial_id + '.log')).write_text(process.stdout + process.stderr, encoding='utf-8')
                 process.check_returncode()
                 events = [json.loads(line) for line in process.stdout.splitlines()]
@@ -355,6 +362,9 @@ def main():
                           'metrics': metrics, 'commit': manifest['commit'], 'build_sha256': manifest['binaries'][exe]}
                 if args.wav:
                     record['dataset_sha256'] = manifest['dataset']['sha256']
+                if scheduler_before is not None:
+                    cpus = {worker['cpu_id'] for worker in metrics['workers'] if worker['pinned']}
+                    record['linux_scheduler'] = scheduler_delta(scheduler_before, scheduler_after, cpus)
                 if name in approximate:
                     record['validation'] = 'approximate-characterized'
                 (directory / (trial_id + '.json')).write_text(json.dumps(record, indent=2), encoding='utf-8')

@@ -30,7 +30,8 @@ PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", 
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
                           "decoder-batch-avx2-persistent")
 POSTFILTER_FAMILIES = ("postfilter-residual-avx2", "postfilter-residual-avx2-pairs", "postfilter-residual-avx2-partial",
-                       "postfilter-residual-avx2-short-term", "postfilter-residual-avx2-short-term-partial")
+                       "postfilter-residual-avx2-short-term", "postfilter-residual-avx2-short-term-partial",
+                       "postfilter-residual-avx2-short-term-partial-agc")
 COMBINED_ENCODERS = ("pulse-pairs-fused", "pulse-pairs-indexed-target")
 COMBINED_SUFFIXES = ("decoder-pairs", "residual", "decoder-pairs-residual", "decoder-persistent-residual",
                      "decoder-partial-residual", "decoder-short-term-partial-residual")
@@ -264,6 +265,14 @@ class MatrixRun:
                             raise RuntimeError(f"{kind}/{mode} did not exercise partial AVX2 short-term synthesis")
                     result["postfilter_short_term_avx2_subframe_batches"] = short_term_batches
                     result["postfilter_short_term_partial_avx2_subframe_batches"] = partial_short_term_batches
+                    if "-agc-" in kind:
+                        agc_coverage = re.search(r"postfilter AGC AVX2 subframe batches: (\d+)", output)
+                        agc_partial = re.search(r"postfilter AGC partial AVX2 subframe batches: (\d+)", output)
+                        if (agc_coverage is None or agc_partial is None or int(agc_coverage[1]) != short_term_batches
+                                or int(agc_partial[1]) != partial_short_term_batches):
+                            raise RuntimeError(f"{kind}/{mode} AGC did not execute after each SIMD short-term batch")
+                        result["postfilter_agc_avx2_subframe_batches"] = int(agc_coverage[1])
+                        result["postfilter_agc_partial_avx2_subframe_batches"] = int(agc_partial[1])
                 if "persistent-" in kind:
                     hits = re.search(r"decoder cached history hits: (\d+)", output)
                     result["decoder_cached_history_hits"] = int(hits[1]) if hits else 0

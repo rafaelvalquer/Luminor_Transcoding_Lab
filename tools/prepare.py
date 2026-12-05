@@ -390,13 +390,53 @@ void lum_finish_postfilter(bcg729DecoderChannelContextStruct *decoderChannelCont
 #endif
 '''
 
+def add_postfilter_agc_stages(source):
+    # Reuse the pinned scalar setup and history operations, omitting only the
+    # scalar recurrence. The original per-channel finish remains the fallback.
+    short_history = next(line for line in source.splitlines()
+                         if line.startswith('\tmemcpy(decoderChannelContext->shortTermFilteredResidualSignalBuffer,'))
+    denominator_start = source.index('\t/*** compute G(gain scaling factor)')
+    denominator_end = source.index('\t/* if the sum is null we can\'t compute gain', denominator_start)
+    setup_start = source.index('\t\t/* compute ∑s(n)^2 scale', denominator_end)
+    setup_end = source.index('\t\t/* Compute the signal according to eq89', setup_start)
+    history_start = source.index('\t/* shift buffers if needed */', setup_end)
+    history_end = source.index('#ifdef LUM_POSTFILTER_STAGES\n\tlum_exit(&stage);', history_start)
+    setup = '\n'.join(line.removeprefix('\t') for line in source[setup_start:setup_end].splitlines())
+    return source + '''
+#ifdef LUM_POSTFILTER_AGC_SIMD
+int lum_prepare_postfilter_agc(bcg729DecoderChannelContextStruct *decoderChannelContext,
+\t\tword16_t *reconstructedSpeech, word16_t *scaling)
+{
+\tint i;
+\tword16_t gainScalingFactor;
+\tuword32_t shortTermFilteredResidualSignalSquareSum = 0;
+''' + short_history + '\n' + source[denominator_start:denominator_end] + '''
+\tif (shortTermFilteredResidualSignalSquareSum == 0) {
+\t\t*scaling = 0;
+\t\treturn 0;
+\t}
+''' + setup + '''
+\t*scaling = gainScalingFactor;
+\treturn 1;
+}
+
+void lum_finish_postfilter_agc(bcg729DecoderChannelContextStruct *decoderChannelContext,
+\t\tint subframeIndex, word16_t gain)
+{
+\tdecoderChannelContext->previousAdaptativeGain = gain;
+''' + source[history_start:history_end] + '''}
+#endif
+'''
+
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
     shutil.copytree(base, tree)
     postfilter = tree / 'src' / 'postFilter.c'
     source = add_postfilter_residual(postfilter.read_text(encoding='utf-8'))
-    postfilter.write_text(split_postfilter_synthesis(add_postfilter_stage_profile(source)), encoding='utf-8', newline='\n')
+    source = split_postfilter_synthesis(add_postfilter_stage_profile(source))
+    postfilter.write_text(add_postfilter_agc_stages(source), encoding='utf-8', newline='\n')
     replacements = {
         'adaptativeCodebookSearch.c': [
             ('MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j])',

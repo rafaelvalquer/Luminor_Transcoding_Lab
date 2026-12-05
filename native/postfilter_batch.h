@@ -13,3 +13,11 @@ void lum_prepare_postfilter(bcg729DecoderChannelContextStruct *context, word16_t
     word16_t *speech, int16_t pitch, int subframe, LumPostFilterInput *input);
 void lum_finish_postfilter(bcg729DecoderChannelContextStruct *context, word16_t *speech,
     int subframe, word16_t *output);
+
+#ifdef LUM_POSTFILTER_AGC_SIMD
+/* Advance short-term history and compute the scalar gain setup. Returns zero
+ * for zero filtered energy, which bypasses the recurrence. */
+int lum_prepare_postfilter_agc(bcg729DecoderChannelContextStruct *context, word16_t *speech,
+    word16_t *scaling);
+void lum_finish_postfilter_agc(bcg729DecoderChannelContextStruct *context, int subframe, word16_t gain);
+#endif

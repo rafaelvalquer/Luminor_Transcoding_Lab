@@ -57,6 +57,61 @@ def paired(left, right, seed):
     return out
 
 
+def decoder_occupancy_cases(variant, calls, traffic='staggered'):
+    builds = {'b1': 'baseline', 'c2': 'decoder-batch-avx2-pairs',
+              'c6': 'postfilter-residual-avx2-pairs', 'persistent': 'decoder-batch-avx2-persistent'}
+    configs, contrasts = {}, []
+    for ptime in (10, 20, 30):
+        for batch in (1, 2, 4, 8):
+            geometry = f'{ptime}ms-mc{batch}'
+            for arm, family in builds.items():
+                name = f'{arm}-{geometry}'
+                configs[name] = dict(binary=f'lab-{family}-{variant}', mode='realtime',
+                                     traffic=traffic, direction='decode', timer='native',
+                                     calls=calls, ptime=ptime, batch=batch)
+                if arm != 'b1':
+                    contrasts.append((f'b1-{geometry}', name))
+            contrasts.extend((f'c2-{geometry}', f'{arm}-{geometry}') for arm in ('c6', 'persistent'))
+    return configs, contrasts
+
+
+def check_decoder_occupancy(trial, config, metrics, batched):
+    ptime, batch = config['ptime'], config['batch']
+    start = 1000 * config['warmup']
+    end = start + 1000 * config['seconds']
+    phases = ptime if config['traffic'] == 'staggered' else 1
+    channels, extra_phases = divmod(config['calls'], phases)
+    directions = 2 if config['direction'] == 'both' else 1
+    planned = [0] * 9
+    packets = 0
+    for phase in range(phases):
+        phase_channels = channels + (phase < extra_phases)
+        arrivals = len(range(phase + ((start - phase + ptime - 1) // ptime) * ptime, end, ptime))
+        packets += phase_channels * arrivals
+        full, remainder = divmod(phase_channels, batch)
+        planned[batch] += full * arrivals * (ptime // 10)
+        if remainder:
+            planned[remainder] += arrivals * (ptime // 10)
+    if (metrics['timer'] != 'native' or metrics['expected_packets'] != packets * directions
+            or metrics['packets'] + metrics['missing'] != metrics['expected_packets']
+            or metrics['frames'] != metrics['packets'] * (ptime // 10)
+            or not 0 <= metrics['late'] <= metrics['packets']):
+        raise RuntimeError(f'{trial}: unexpected timer, packet accounting or deadline counts')
+    if batched:
+        actual = metrics['decoder_batch_hist']
+        simd = metrics['decoder_simd_batches']
+        expected_simd = actual[8] if metrics['decoder_simd_available'] else 0
+        if (metrics['decoder_planned_batch_hist'] != planned
+                or any(done > offered for done, offered in zip(actual, planned, strict=True))
+                or not metrics['missing'] and actual != planned
+                or sum(actual) != metrics['decoder_batches']
+                or actual[8] != metrics['decoder_full_batches']
+                or sum(width * count for width, count in enumerate(actual)) != metrics['decodes']
+                or simd != expected_simd or simd + metrics['decoder_scalar_batches'] != sum(actual)):
+            raise RuntimeError(f'{trial}: decoder occupancy differs from the paced workload')
+        metrics['decoder_simd_frame_share'] = 8 * simd / metrics['decodes'] if metrics['decodes'] else None
+
+
 def cases(group, machine):
     if group == 'soa':
         configs = {'baseline': {'binary': 'lab-lto', 'direction': 'encode'}}
@@ -209,7 +264,7 @@ def cases(group, machine):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=('topology', 'integrity', 'compiler', 'scheduler', 'soa'))
+    parser.add_argument('group', choices=('topology', 'integrity', 'compiler', 'scheduler', 'soa', 'decoder-occupancy'))
     parser.add_argument('--build-dir', type=Path, required=True)
     parser.add_argument('--environment', required=True,
                         choices=('windows-amd-5950x', 'docker-linux-amd-5950x', 'aws-intel-8259cl'))
@@ -228,6 +283,9 @@ def main():
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--matrix-workers', type=int, choices=(1, 2), help='override the compiler matrix placement')
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
+    parser.add_argument('--occupancy-variant', choices=('o3', 'lto', 'native-lto'), default='lto')
+    parser.add_argument('--occupancy-calls', type=int, default=200)
+    parser.add_argument('--occupancy-traffic', choices=('aligned', 'staggered'), default='staggered')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
@@ -239,6 +297,9 @@ def main():
         parser.error('--wav-spread requires --wav')
     if args.matrix_workers and args.group != 'compiler':
         parser.error('--matrix-workers requires the compiler experiment')
+    occupancy = args.group == 'decoder-occupancy'
+    if occupancy and (not args.decode_input or args.direction == 'encode' or not 1 <= args.occupancy_calls <= 20000):
+        parser.error('decoder-occupancy requires --decode-input, decode/both and 1 to 20000 calls')
     bin_dir = (args.build_dir / 'bin').resolve()
     suffix = '.exe' if os.name == 'nt' else ''
 
@@ -246,7 +307,10 @@ def main():
         return bin_dir / (name + suffix)
 
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
-    configs, contrasts = cases(args.group, machine)
+    if occupancy:
+        configs, contrasts = decoder_occupancy_cases(args.occupancy_variant, args.occupancy_calls, args.occupancy_traffic)
+    else:
+        configs, contrasts = cases(args.group, machine)
     variants = {'o3': 'baseline-o3', 'lto': 'baseline-lto-control', 'native-lto': 'baseline-native-lto'}
     approximate = {f'{family}-{variant}': control for family in APPROXIMATE_FAMILIES
                    for variant, control in variants.items() if f'{family}-{variant}' in (args.case or ())}
@@ -281,6 +345,9 @@ def main():
         unavailable_isa.update(name for name in configs if name.startswith(f'{WRAP_PAIRS_FAMILY}-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
+    if occupancy and configs.keys() - available.keys():
+        parser.error('Missing decoder-occupancy binaries: ' +
+                     ', '.join(sorted({configs[name]['binary'] for name in configs.keys() - available.keys()})))
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     run_id = stamp + '-' + uuid.uuid4().hex[:8]
     directory = args.output / args.environment / (args.group + '-' + run_id)
@@ -315,14 +382,30 @@ def main():
     (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     rng = random.Random(args.seed)
     order = list(available)
-    rng.shuffle(order)
+    if occupancy:
+        geometries = {}
+        for name, config in available.items():
+            geometries.setdefault((config['ptime'], config['batch']), []).append(name)
+        blocks = list(geometries.values())
+        rng.shuffle(blocks)
+        for block in blocks:
+            rng.shuffle(block)
+        order = [name for block in blocks for name in block]
+    else:
+        rng.shuffle(order)
     records = {}
     counters = ('fps', 'cpu_us_per_frame', 'cpu_percent_workers', 'p99_ms', 'p999_ms', 'late', 'missing')
+    occupancy_fields = ('decoder_batches', 'decoder_full_batches', 'decoder_simd_batches',
+                        'decoder_scalar_batches', 'decoder_cached_history_hits', 'decoder_simd_frame_share')
     if args.group == 'scheduler':
         counters = ('cpu_percent_workers', 'expected_packets', 'wake_p99_ms', 'queue_p99_ms',
                     'service_p99_ms', 'p99_ms', 'p999_ms', 'max_ms', 'late', 'missing', 'timer_fallbacks')
+    if occupancy:
+        counters += ('expected_packets', 'wake_p99_ms', 'queue_p99_ms', 'service_p99_ms', 'max_ms',
+                     'timer_fallbacks', *occupancy_fields)
     out_csv = directory / 'metrics.csv'
     frozen_fingerprint = None
+    occupancy_cpu_id = None
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
         writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
@@ -361,6 +444,15 @@ def main():
                         frozen_fingerprint = fingerprint
                     if not fingerprint or fingerprint != frozen_fingerprint:
                         raise RuntimeError(f'{trial_id}: frozen decode corpus fingerprint differs')
+                if occupancy:
+                    workers = metrics['workers']
+                    if len(workers) != 1 or not workers[0]['pinned'] or workers[0]['cpu_id'] is None:
+                        raise RuntimeError(f'{trial_id}: expected one pinned worker')
+                    if occupancy_cpu_id is None:
+                        occupancy_cpu_id = workers[0]['cpu_id']
+                    if workers[0]['cpu_id'] != occupancy_cpu_id:
+                        raise RuntimeError(f'{trial_id}: CPU changed within the occupancy experiment')
+                    check_decoder_occupancy(trial_id, config, metrics, batched=not name.startswith('b1-'))
                 decoder_batched = name.startswith(('decoder-batch-', f'{WRAP_PAIRS_FAMILY}-',
                                                    'postfilter-residual-avx2-pairs-',
                                                    *(f'{encoder}-decoder-' for encoder in COMBINED_ENCODERS)))
@@ -373,7 +465,7 @@ def main():
                         worker['pinned'] for worker in metrics['workers']):
                     raise RuntimeError(f"{trial_id}: {config['affinity']} affinity could not be applied")
                 timestamp = datetime.now(timezone.utc).isoformat()
-                engine = name if args.group == 'compiler' else config['backend']
+                engine = name if args.group == 'compiler' or occupancy else config['backend']
                 record = {'id': run_id + '-' + trial_id,
                           'run_id': run_id if args.group == 'compiler' else run_id + '-' + name,
                           'timestamp': timestamp, 'version': '0.4.0', 'environment': args.environment,
@@ -386,14 +478,15 @@ def main():
                     record['validation'] = 'approximate-characterized'
                 (directory / (trial_id + '.json')).write_text(json.dumps(record, indent=2), encoding='utf-8')
                 records.setdefault(name, []).append(metrics)
-                writer.writerow((name, rep, config['calls'], config['workers'], *(metrics[k] for k in counters)))
+                values = (metrics.get(k) if occupancy and k in occupancy_fields else metrics[k] for k in counters)
+                writer.writerow((name, rep, config['calls'], config['workers'], *values))
                 target.flush()
                 if args.group == 'scheduler':
                     print(trial_id, metrics['wake_p99_ms'], metrics['cpu_percent_workers'], flush=True)
                 else:
                     print(trial_id, metrics['fps'], metrics['cpu_us_per_frame'], flush=True)
-    summaries = {name: {metric: summarize([r[metric] for r in runs if r[metric] is not None])
-                        for metric in counters if any(r[metric] is not None for r in runs)}
+    summaries = {name: {metric: summarize([r[metric] for r in runs if r.get(metric) is not None])
+                        for metric in counters if any(r.get(metric) is not None for r in runs)}
                  for name, runs in records.items()}
     comparisons = {}
     for left, right in contrasts:
@@ -410,6 +503,12 @@ def main():
         comparison = paired([r['cpu_us_per_frame'] for r in records[left]],
                             [r['cpu_us_per_frame'] for r in records[right]], args.seed)
         comparisons[f'{left} / {right}'] = {'cpu_savings_fraction': comparison}
+        if occupancy:
+            pairs = list(zip(records[left], records[right], strict=True))
+            for metric in ('p99_ms', 'p999_ms', 'late', 'missing'):
+                deltas = [b[metric] - a[metric] for a, b in pairs if a[metric] is not None and b[metric] is not None]
+                if deltas:
+                    comparisons[f'{left} / {right}'][f'{metric}_delta'] = summarize(deltas)
         if args.group in ('compiler', 'topology'):
             gains = [b['fps']/a['fps'] for a,b in zip(records[left], records[right], strict=True)]
             comparisons[f'{left} / {right}']['throughput_ratio'] = summarize(gains)

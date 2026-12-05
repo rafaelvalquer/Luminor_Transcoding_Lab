@@ -19,5 +19,6 @@
 | EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
 | EXP-081 | `c6aee2b`, `d1b2a1c` | Resíduo AVX2 do pós-filtro | [Ablação e confirmação](../experiments/EXP-081-postfilter-residual-avx2.md). D economizou 2,85% de CPU no bidirecional do Xeon em dez pares. Capacidade sob pacing pendente |
 | EXP-083 | `92ea296`, `9ec84df` | Composição exata C1–C8 | [Triagem e confirmação](../experiments/EXP-083-combined-exact-engine.md). C7 e C8 pouparam 6,90% e 7,46% no Xeon. C4 foi o melhor na triagem Ryzen Windows |
+| EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

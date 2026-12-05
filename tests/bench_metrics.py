@@ -1,4 +1,4 @@
-"""Exercise the native metrics protocol against a built lab-baseline executable."""
+"""Exercise the native metrics protocol against built lab executables."""
 import json
 import math
 from pathlib import Path
@@ -16,6 +16,32 @@ def run(binary, **options):
     process = subprocess.run(args, check=True, capture_output=True, text=True, timeout=20)
     events = [json.loads(line) for line in process.stdout.splitlines()]
     return next(event for event in events if event['type'] == 'result')
+
+
+def check_decoder_occupancy(binary):
+    # One second gives 50 packets per channel and two codec frames per packet.
+    # Aligned has three groups of eight. Staggered has 16 single and four double phases.
+    for traffic, planned in (
+        ('aligned', [0, 0, 0, 0, 0, 0, 0, 0, 300]),
+        ('staggered', [0, 1600, 400, 0, 0, 0, 0, 0, 0]),
+    ):
+        result = run(binary, calls=24, direction='decode', mode='realtime',
+                     ptime=20, batch=8, traffic=traffic)
+        actual = result['decoder_batch_hist']
+        assert result['decoder_planned_batch_hist'] == planned, result
+        # CI can lose paced work, but completed batches must preserve the planned grouping.
+        assert all(done <= total for done, total in zip(actual, planned, strict=True)), result
+        assert result['expected_packets'] == result['packets'] + result['missing'] == 1200, result
+        frames = sum(width * count for width, count in enumerate(actual))
+        assert frames == result['decodes'] == 2 * result['packets'], result
+        assert result['decoder_full_batches'] == actual[8], result
+        assert result['decoder_batches'] == sum(actual), result
+        simd = actual[8] if result['decoder_simd_available'] else 0
+        assert result['decoder_simd_batches'] == simd, result
+        assert result['decoder_scalar_batches'] + simd == sum(actual), result
+        if not result['missing']:
+            assert actual == planned, result
+    print('PASS planned and realized decoder batch occupancy')
 
 
 def main(binary):
@@ -57,3 +83,5 @@ def main(binary):
 
 if __name__ == '__main__':
     main(Path(sys.argv[1]).resolve())
+    if len(sys.argv) > 2:
+        check_decoder_occupancy(Path(sys.argv[2]).resolve())

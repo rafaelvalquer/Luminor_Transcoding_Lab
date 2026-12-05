@@ -30,9 +30,10 @@ PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", 
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
                           "decoder-batch-avx2-persistent")
 POSTFILTER_FAMILIES = ("postfilter-residual-avx2", "postfilter-residual-avx2-pairs", "postfilter-residual-avx2-partial",
-                       "postfilter-residual-avx2-short-term")
+                       "postfilter-residual-avx2-short-term", "postfilter-residual-avx2-short-term-partial")
 COMBINED_ENCODERS = ("pulse-pairs-fused", "pulse-pairs-indexed-target")
-COMBINED_SUFFIXES = ("decoder-pairs", "residual", "decoder-pairs-residual", "decoder-persistent-residual")
+COMBINED_SUFFIXES = ("decoder-pairs", "residual", "decoder-pairs-residual", "decoder-persistent-residual",
+                     "decoder-partial-residual", "decoder-short-term-partial-residual")
 COMBINED_FAMILIES = tuple(f"{encoder}-{suffix}" for encoder in COMBINED_ENCODERS for suffix in COMBINED_SUFFIXES)
 WRAP_PAIRS_FAMILY = "fixed-wrap-decoder-pairs"
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES, *POSTFILTER_FAMILIES,
@@ -240,19 +241,29 @@ class MatrixRun:
                     raise RuntimeError(f"{kind}/{mode} did not compare decoder state for every frame")
                 if not kind.startswith("decoder-batch-scalar-"):
                     result["decoder_simd_executed"] = result["decoder_avx2_batches"] > 0
-                if (kind.startswith("postfilter-residual-avx2-partial-") and self.manifest["runtime_avx2"]
-                        and not result["decoder_partial_avx2_batches"]):
+                partial = "-partial-" in kind
+                if partial and self.manifest["runtime_avx2"] and not result["decoder_partial_avx2_batches"]:
                     raise RuntimeError(f"{kind}/{mode} did not exercise partial AVX2 batches")
-                if kind.startswith("postfilter-residual-avx2-short-term-"):
+                if "-short-term-" in kind:
                     coverage = re.search(r"postfilter short-term AVX2 subframe batches: (\d+)", output)
-                    if coverage is None:
+                    partial_coverage = re.search(r"postfilter short-term partial AVX2 subframe batches: (\d+)", output)
+                    if coverage is None or partial_coverage is None:
                         raise RuntimeError(f"{kind}/{mode} did not report short-term synthesis coverage")
                     short_term_batches = int(coverage[1])
-                    if not 0 <= short_term_batches <= 2 * result["decoder_avx2_batches"]:
+                    partial_short_term_batches = int(partial_coverage[1])
+                    full_avx2_batches = result["decoder_avx2_batches"] - result["decoder_partial_avx2_batches"]
+                    full_short_term_batches = short_term_batches - partial_short_term_batches
+                    if (not 0 <= full_short_term_batches <= 2 * full_avx2_batches
+                            or not 0 <= partial_short_term_batches <= 2 * result["decoder_partial_avx2_batches"]
+                            or (not partial and partial_short_term_batches)):
                         raise RuntimeError(f"{kind}/{mode} reported invalid short-term synthesis coverage")
-                    if self.manifest["runtime_avx2"] and not short_term_batches:
-                        raise RuntimeError(f"{kind}/{mode} did not exercise AVX2 short-term synthesis")
+                    if self.manifest["runtime_avx2"]:
+                        if not full_short_term_batches:
+                            raise RuntimeError(f"{kind}/{mode} did not exercise full AVX2 short-term synthesis")
+                        if partial and not partial_short_term_batches:
+                            raise RuntimeError(f"{kind}/{mode} did not exercise partial AVX2 short-term synthesis")
                     result["postfilter_short_term_avx2_subframe_batches"] = short_term_batches
+                    result["postfilter_short_term_partial_avx2_subframe_batches"] = partial_short_term_batches
                 if "persistent-" in kind:
                     hits = re.search(r"decoder cached history hits: (\d+)", output)
                     result["decoder_cached_history_hits"] = int(hits[1]) if hits else 0

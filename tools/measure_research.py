@@ -59,11 +59,15 @@ def paired(left, right, seed):
     return out
 
 
-def decoder_occupancy_cases(variant, calls, traffic='staggered', include_partial=False):
+def decoder_occupancy_cases(variant, calls, traffic='staggered', include_partial=False,
+                            include_short_term_partial=False):
     builds = {'b1': 'baseline', 'c2': 'decoder-batch-avx2-pairs',
               'c6': 'postfilter-residual-avx2-pairs', 'persistent': 'decoder-batch-avx2-persistent'}
-    if include_partial:
+    if include_partial or include_short_term_partial:
         builds['partial'] = 'postfilter-residual-avx2-partial'
+    if include_short_term_partial:
+        builds.update({'short-term': 'postfilter-residual-avx2-short-term',
+                       'short-term-partial': 'postfilter-residual-avx2-short-term-partial'})
     configs, contrasts = {}, []
     for ptime in (10, 20, 30):
         for batch in (1, 2, 4, 8):
@@ -76,8 +80,11 @@ def decoder_occupancy_cases(variant, calls, traffic='staggered', include_partial
                 if arm != 'b1':
                     contrasts.append((f'b1-{geometry}', name))
             contrasts.extend((f'c2-{geometry}', f'{arm}-{geometry}') for arm in ('c6', 'persistent'))
-            if include_partial:
+            if include_partial or include_short_term_partial:
                 contrasts.append((f'c6-{geometry}', f'partial-{geometry}'))
+            if include_short_term_partial:
+                contrasts.extend((f'{control}-{geometry}', f'short-term-partial-{geometry}')
+                                 for control in ('partial', 'short-term'))
     return configs, contrasts
 
 
@@ -214,6 +221,9 @@ def cases(group, machine):
                 (f'{encoder}-residual', f'{encoder}-decoder-pairs-residual'),
                 ('postfilter-residual-avx2-pairs', f'{encoder}-decoder-pairs-residual'),
                 (f'{encoder}-decoder-pairs-residual', f'{encoder}-decoder-persistent-residual'),
+                (f'{encoder}-decoder-pairs-residual', f'{encoder}-decoder-partial-residual'),
+                (f'{encoder}-decoder-partial-residual', f'{encoder}-decoder-short-term-partial-residual'),
+                ('postfilter-residual-avx2-short-term-partial', f'{encoder}-decoder-short-term-partial-residual'),
                 (WRAP_PAIRS_FAMILY, f'{encoder}-decoder-pairs'),
             )
         ]
@@ -267,6 +277,8 @@ def cases(group, machine):
                    for variant, _ in decoder_variants]
                 + [(f'postfilter-residual-avx2-pairs-{variant}', f'postfilter-residual-avx2-short-term-{variant}')
                    for variant, _ in decoder_variants]
+                + [(f'postfilter-residual-avx2-{control}-{variant}', f'postfilter-residual-avx2-short-term-partial-{variant}')
+                   for variant, _ in decoder_variants for control in ('partial', 'short-term')]
                 + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
                    for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')
@@ -309,6 +321,8 @@ def main():
     parser.add_argument('--occupancy-calls', type=int, default=200)
     parser.add_argument('--occupancy-traffic', choices=('aligned', 'staggered'), default='staggered')
     parser.add_argument('--occupancy-partial', action='store_true', help='include the experimental partial SIMD family')
+    parser.add_argument('--occupancy-short-term-partial', action='store_true',
+                        help='include partial short-term synthesis and its two controls')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
@@ -332,7 +346,8 @@ def main():
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
     if occupancy:
         configs, contrasts = decoder_occupancy_cases(
-            args.occupancy_variant, args.occupancy_calls, args.occupancy_traffic, args.occupancy_partial)
+            args.occupancy_variant, args.occupancy_calls, args.occupancy_traffic, args.occupancy_partial,
+            args.occupancy_short_term_partial)
     else:
         configs, contrasts = cases(args.group, machine)
     variants = {'o3': 'baseline-o3', 'lto': 'baseline-lto-control', 'native-lto': 'baseline-native-lto'}

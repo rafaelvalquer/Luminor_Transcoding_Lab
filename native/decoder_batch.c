@@ -221,14 +221,15 @@ static void complete_subframe(const LumDecodeLane *lane, ActiveFrame *frame, int
 }
 
 #if defined(LUM_DECODER_HAS_AVX2_KERNEL) && defined(LUM_POSTFILTER_SYNTHESIS_PAIRS)
-static unsigned complete_subframe_short_term(const LumDecodeLane *lanes, ActiveFrame *frames, int subframe)
+static unsigned complete_subframe_short_term(const LumDecodeLane *lanes, ActiveFrame *frames, int subframe,
+    unsigned count)
 {
     const int offset = subframe * L_SUBFRAME;
     LumPostFilterInput input[LUM_DECODE_BATCH_WIDTH];
     SynthesisSoa soa;
     int all_safe = 1;
 
-    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+    for (unsigned lane = 0; lane < count; ++lane) {
         bcg729DecoderChannelContextStruct *context = lanes[lane].context;
         lum_prepare_postfilter(context, frames[lane].lp + subframe * NB_LSP_COEFF,
             context->reconstructedSpeech + NB_LSP_COEFF + offset, frames[lane].pitch_delay, offset,
@@ -243,7 +244,11 @@ static unsigned complete_subframe_short_term(const LumDecodeLane *lanes, ActiveF
     }
 
     if (all_safe) {
-        for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+#ifdef LUM_DECODER_SYNTHESIS_PARTIAL
+        /* Inactive columns contain zero input, coefficients and history. */
+        if (count < LUM_DECODE_BATCH_WIDTH) memset(&soa, 0, sizeof(soa));
+#endif
+        for (unsigned lane = 0; lane < count; ++lane) {
             const word16_t *history = lanes[lane].context->shortTermFilteredResidualSignal - NB_LSP_COEFF;
             for (int tap = 0; tap < NB_LSP_COEFF; ++tap) {
                 soa.lp[tap][lane] = input[lane].coefficients[tap];
@@ -256,7 +261,7 @@ static unsigned complete_subframe_short_term(const LumDecodeLane *lanes, ActiveF
         lum_synthesis_pairs(soa.excitation, soa.lp, soa.reconstructed);
     }
 
-    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+    for (unsigned lane = 0; lane < count; ++lane) {
         bcg729DecoderChannelContextStruct *context = lanes[lane].context;
         word16_t *short_term = context->shortTermFilteredResidualSignal;
         if (all_safe) {
@@ -359,8 +364,12 @@ int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, L
         {
             LUM_SCOPE(P_POSTFILTER);
 #if defined(LUM_DECODER_HAS_AVX2_KERNEL) && defined(LUM_POSTFILTER_SYNTHESIS_PAIRS)
-            if (use_soa && count == LUM_DECODE_BATCH_WIDTH) {
-                const unsigned invoked = complete_subframe_short_term(lanes, frames, subframe);
+            if (use_soa) {
+#ifdef LUM_DECODER_SYNTHESIS_PARTIAL
+                const unsigned invoked = complete_subframe_short_term(lanes, frames, subframe, count);
+#else
+                const unsigned invoked = complete_subframe_short_term(lanes, frames, subframe, LUM_DECODE_BATCH_WIDTH);
+#endif
                 if (short_term_simd_subframes) *short_term_simd_subframes += invoked;
             } else
 #endif

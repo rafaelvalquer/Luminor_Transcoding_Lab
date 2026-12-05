@@ -32,7 +32,7 @@ int lum_decode_batch_uses_simd(unsigned count);
 void lum_decode_active_batch(const LumDecodeLane *lanes, unsigned count);
 
 #ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
-/* Decode and return the number of eight-lane short-term synthesis invocations (0 to 2). */
+/* Decode and return the number of short-term SIMD subframes (0 to 2). */
 unsigned lum_decode_active_batch_short_term_coverage(const LumDecodeLane *lanes, unsigned count);
 #endif
 

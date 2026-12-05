@@ -36,3 +36,22 @@ A build limpa `92ea296` reproduziu 21.504 quadros e 41.438.208 bytes de estado c
 | fixed-wrap e pares | | 4,115 | 11,984 | 83.423 | 1,72% |
 
 Cada rodada mediu 5 s depois de 2 s de aquecimento, com afinidade na CPU lógica 0 e inversão de ordem. C8 economizou 15,26% de CPU no decode. A diferença bidirecional entre C7 e C8 foi menor que a diferença entre ambos e B1. A confirmação deve medir os três braços juntos em dez rodadas de 120 s. [Dados brutos e manifestos](evidence/exp-083-xeon-triage.zip)
+
+## Triagem Ryzen Windows com GCC Native+LTO
+
+Os dez braços passaram no mesmo trace de PCM, bitstream e estado. O contraste usou 200 chamadas PCMA, um worker fixo, cinco rodadas de 5 s e 2 s de aquecimento. O manifesto da build registra `92ea296` e o hash do diff local. A grade Native+LTO conserva a diferença de IPO do runner entre o B1 histórico e a árvore fixed-wrap.
+
+| Braço | CPU encode µs/quadro | CPU decode µs/quadro | CPU bidirecional µs/quadro | Economia pareada bidirecional vs B1 |
+|---|---:|---:|---:|---:|
+| B1 | 11,090 | 2,361 | 6,850 | Referência |
+| C1 | 10,588 | 2,363 | 6,514 | 5,12% |
+| C2 | | 2,144 | 6,457 | 4,55% |
+| C3 | | 2,323 | 6,782 | −0,62% |
+| C4 | 10,673 | 2,170 | 6,300 | 5,88% |
+| C5 | 10,550 | 2,324 | 6,619 | 3,37% |
+| C6 | | 2,120 | 6,631 | 2,97% |
+| C7 | 10,656 | 2,104 | 6,435 | 5,84% |
+| C8 | 10,759 | 2,101 | 6,666 | 2,97% |
+| fixed-wrap e pares | | 2,168 | 6,792 | 1,19% |
+
+C7 gastou 0,55% mais CPU que C4 no contraste pareado bidirecional. C8 gastou 1,77% mais que C7. Esses resultados exploratórios priorizam C4 no próximo ensaio de prazos e mantêm C7 como alternativa para confirmação. A comparação apresenta o comportamento medido no Windows e não determina o melhor conjunto no Docker. [Dados brutos e manifestos](evidence/exp-083-ryzen-triage.zip)

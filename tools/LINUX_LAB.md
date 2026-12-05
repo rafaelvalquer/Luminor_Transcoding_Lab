@@ -74,6 +74,20 @@ Para incluir voz licenciada, use `--dataset caminho-da-voz.wav` no driver local 
 
 `--perf` repete cada ensaio com `perf stat` e registra as métricas e diagnósticos separadamente. O acesso a contadores depende do kernel e da virtualização. O runner registra a falha do profiler sem comprometer a coleta primária.
 
+### Ocupação do decoder em tempo real
+
+Nos alvos com decoder em lote, `decoder_batch_hist` conta lotes concluídos por número de canais. Cada quadro de 10 ms conta como uma execução do lote. Em tempo real, `decoder_planned_batch_hist` conta os lotes previstos pelas fases de chegada, incluindo o trabalho que pode faltar ao fim da janela. Em throughput, esse campo é `null`.
+
+`decoder_simd_batches` conta os lotes de oito lanes executados com AVX2 disponível. `decoder_scalar_batches` inclui lotes parciais e execuções de builds ou CPUs sem o kernel AVX2. `timer_fallbacks` continua medindo somente o temporizador. Para observar ocupação com pacing, combine `--mode realtime` e `--traffic staggered` e controle `--batch`, `--calls` e `--ptime`. As fases escalonadas são fixas, com intervalos de 1 ms.
+
+A grade pareada usa as mesmas chegadas para B1, C2 (`decoder-batch-avx2-pairs`), C6 (`postfilter-residual-avx2-pairs`) e o decoder persistente. Após compilar e validar esses alvos e `lab-baseline`, forneça o corpus G.729 congelado e escolha a variante de compilação correspondente ao controle da arquitetura.
+
+```powershell
+python tools/measure_research.py decoder-occupancy --build-dir build/compiler-matrix/build --environment aws-intel-8259cl --decode-input datasets/decode.g729 --occupancy-variant lto --occupancy-calls 200 --repeat 10 --seconds 3
+```
+
+O perfil usa um worker físico e cruza ptime 10, 20 e 30 ms com limites de lote 1, 2, 4 e 8. Cada rodada mantém os braços do mesmo cenário adjacentes e a ordem é invertida na rodada seguinte. No Ryzen, selecione `--occupancy-variant native-lto` e o ambiente correspondente. O padrão mede apenas decode e `--direction both` acrescenta encode. Use `--case b1-20ms-mc8 --case c2-20ms-mc8 --case c6-20ms-mc8 --case persistent-20ms-mc8` para isolar um cenário. Os JSON individuais incluem histogramas planejado e realizado. O CSV e o resumo incluem dispersão, latências, proporção SIMD, atrasos, faltas e fallback do timer. A grade mede ocupação e prazos nas cargas propostas.
+
 ## Resultados
 
 Os resultados são gravados em `results/docker-linux-amd-5950x/run-*/` ou `results/aws-intel-8259cl/run-*/`. Os subdiretórios de saída contêm manifestos, configuração, logs e resultados brutos. Quando houver um plano Docker, os resultados do runner também são gravados no formato de histórico do frontend, acompanhados de um CSV com os campos escalares. Ensaios de fumaça ficam disponíveis como diagnóstico bruto.

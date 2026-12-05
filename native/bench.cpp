@@ -323,7 +323,7 @@ struct Stats {
  Hist hist{},queue_hist{},service_hist{},wake_hist{};
  std::array<uint64_t,17> batch_hist{};
 #ifdef LAB_DECODER_BATCH
- uint64_t decoder_batches=0,decoder_full_batches=0;
+ std::array<uint64_t,LUM_DECODE_BATCH_WIDTH+1> decoder_batch_hist{},decoder_planned_batch_hist{};
 #endif
 #ifdef LAB_DECODER_PERSISTENT
  uint64_t decoder_cached_history_hits=0;
@@ -549,10 +549,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
        }
        lum_decode_active_batch(lanes.data(),n);
 #endif
-       if(record){
-        ++st.decoder_batches;
-        st.decoder_full_batches+=(n==LUM_DECODE_BATCH_WIDTH);
-       }
+       if(record)++st.decoder_batch_hist[n];
        if(c.pipeline=="full"){
         LUM_SCOPE(P_G711_OUT);
         for(int i=0;i<n;i++)
@@ -605,7 +602,19 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
 #ifdef LAB_PROFILE
  lum_profile_enable(0);lum_profile_get(&st.profile);
 #endif
- if(rt)for(int ph=0;ph<phases;ph++)st.expected+=buckets[ph].size()*(due_before((c.warmup+c.seconds)*1000,ph,c.ptime)-due_before(c.warmup*1000,ph,c.ptime))*(forward+reverse);
+ if(rt)for(int ph=0;ph<phases;ph++){
+  const auto channels=buckets[ph].size();
+  const auto packets=due_before((c.warmup+c.seconds)*1000,ph,c.ptime)-due_before(c.warmup*1000,ph,c.ptime);
+  st.expected+=channels*packets*(forward+reverse);
+#ifdef LAB_DECODER_BATCH
+  if(reverse&&!scheduler){
+   // Each codec frame in a scheduled packet uses the same per-phase groups.
+   const auto frames=packets*(c.ptime/10);
+   st.decoder_planned_batch_hist[bs]+=frames*(channels/bs);
+   if(const auto tail=channels%bs)st.decoder_planned_batch_hist[tail]+=frames;
+  }
+#endif
+ }
  }catch(const std::exception&e){std::cerr<<e.what()<<"\n";failed=true;ready++;}}
 
 static Config parse(int argc,char**argv){
@@ -681,7 +690,10 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   s.enc+=x.enc;s.dec+=x.dec;s.packets+=x.packets;s.late+=x.late;s.expected+=x.expected;
   s.batches+=x.batches;s.lanes+=x.lanes;s.cpu+=x.cpu;s.hash^=x.hash;
 #ifdef LAB_DECODER_BATCH
-  s.decoder_batches+=x.decoder_batches;s.decoder_full_batches+=x.decoder_full_batches;
+  for(size_t i=1;i<s.decoder_batch_hist.size();i++){
+   s.decoder_batch_hist[i]+=x.decoder_batch_hist[i];
+   s.decoder_planned_batch_hist[i]+=x.decoder_planned_batch_hist[i];
+  }
 #endif
 #ifdef LAB_DECODER_PERSISTENT
   s.decoder_cached_history_hits+=x.decoder_cached_history_hits;
@@ -704,6 +716,21 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
  const uint64_t frames=s.enc+s.dec;
  const bool scheduler=c.pipeline=="scheduler";
  const uint64_t missing=s.expected>s.packets?s.expected-s.packets:0;
+#ifdef LAB_DECODER_BATCH
+ uint64_t decoder_batches=0;
+ for(const auto count:s.decoder_batch_hist)decoder_batches+=count;
+ const auto decoder_full_batches=s.decoder_batch_hist[LUM_DECODE_BATCH_WIDTH];
+ const bool decoder_simd_available=lum_decode_batch_has_avx2();
+ const auto decoder_simd_batches=decoder_simd_available?decoder_full_batches:0;
+ const auto write_batch_hist=[](const auto& hist){
+  std::cout<<"[";
+  for(size_t i=0;i<hist.size();i++){
+   if(i)std::cout<<",";
+   std::cout<<hist[i];
+  }
+  std::cout<<"]";
+ };
+#endif
  const auto latency=[&](const Hist& hist,uint64_t count,double fraction){
   return c.telemetry&&count?std::to_string(quantile(hist,count,fraction)):std::string("null");
  };
@@ -731,12 +758,22 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"measurement_end_ns\":"<<monotonic_ns(completed)
   <<",\"batch_mean\":"<<(s.batches?double(s.lanes)/s.batches:0)
 #ifdef LAB_DECODER_BATCH
-  <<",\"decoder_batches\":"<<s.decoder_batches<<",\"decoder_full_batches\":"<<s.decoder_full_batches
+  <<",\"decoder_batches\":"<<decoder_batches<<",\"decoder_full_batches\":"<<decoder_full_batches
+  <<",\"decoder_simd_available\":"<<(decoder_simd_available?"true":"false")
+  <<",\"decoder_simd_batches\":"<<decoder_simd_batches
+  <<",\"decoder_scalar_batches\":"<<decoder_batches-decoder_simd_batches
 #endif
 #ifdef LAB_DECODER_PERSISTENT
   <<",\"decoder_cached_history_hits\":"<<s.decoder_cached_history_hits
 #endif
-  <<",\"checksum\":";
+  ;
+#ifdef LAB_DECODER_BATCH
+ std::cout<<",\"decoder_batch_hist\":";
+ write_batch_hist(s.decoder_batch_hist);
+ std::cout<<",\"decoder_planned_batch_hist\":";
+ if(c.mode=="realtime")write_batch_hist(s.decoder_planned_batch_hist);else std::cout<<"null";
+#endif
+ std::cout<<",\"checksum\":";
  if(c.checksum&&!scheduler)std::cout<<"\""<<std::hex<<s.hash<<std::dec<<"\"";
  else std::cout<<"null";
  std::cout<<",\"corpus_fnv1a64\":";

@@ -16,4 +16,4 @@ O teste `pulse-pairs-test` inclui limites do certificado, sentinelas, desempates
 
 Compare O3, LTO portátil e Native+LTO contra Pulse Pairs Fused com as mesmas flags. Registre a incidência do certificado por corpus, o custo de encode e o efeito bidirecional. Use trace, PCM e bitstream de cada braço contra bcg729 e compare Annex A nos mesmos vetores. Uma série pareada contra B1 só faz sentido se o contraste isolado com Fused passar. Poda por limite de linha fica fora desta ablação.
 
-**Estado.** A geração de fonte e a inspeção estática passaram. Compilação, equivalência executada e medições estão pendentes da janela de execução.
+**Estado.** A build MinGW GCC 16.2 Native+LTO de `aec5946` passou nos 163.840 casos de correlação e nas 8.192 buscas de duas pistas por variante do oráculo AVX2. Fused e Gram Positive reproduziram PCM e bitstream de bcg729 nos 21.504 quadros do trace. Incidência em voz real, Annex A e custo pareado frente a Fused permanecem pendentes.

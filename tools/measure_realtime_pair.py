@@ -20,25 +20,34 @@ def main():
     parser.add_argument('--calls', type=int, action='append', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--cpu-budget', type=float, default=85)
+    parser.add_argument('--workers', type=int, default=1)
+    parser.add_argument('--affinity', choices=('physical', 'smt', 'none'), default='physical')
+    parser.add_argument('--cpus', help='Explicit logical CPU list shared by both arms')
+    parser.add_argument('--screen-seconds', type=int, default=5)
     parser.add_argument('--confirm-seconds', type=int, default=30)
+    parser.add_argument('--confirm-repetitions', type=int, default=3)
     args = parser.parse_args()
     loads = sorted(set(args.calls))
-    if loads[0] <= 0 or loads[-1] > 20000 or not 0 < args.cpu_budget <= 100:
+    if not 1 <= args.workers <= min(loads[0], 64) or loads[-1] > 20000 or not 0 < args.cpu_budget <= 100:
         parser.error('Invalid loads or CPU budget')
-    if not 5 <= args.confirm_seconds <= 3600:
-        parser.error('Confirmation requires 5 to 3600 seconds')
+    if not 1 <= args.screen_seconds <= 3600 or not 5 <= args.confirm_seconds <= 3600 or not 1 <= args.confirm_repetitions <= 10:
+        parser.error('Invalid screen or confirmation duration/repetition count')
+    if args.cpus and args.affinity == 'none':
+        parser.error('Explicit CPUs require pinned affinity')
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
     args.output.mkdir(parents=True)
     corpus = None
-    cpu_id = None
+    cpu_ids = None
 
     def run(stage, name, calls, rep, seconds):
-        nonlocal corpus, cpu_id
+        nonlocal corpus, cpu_ids
         command = [str(engines[name]), '--backend', 'baseline', '--mode', 'realtime', '--law', 'pcma',
                    '--direction', 'both', '--timer', 'native', '--traffic', 'staggered', '--ptime', '20',
                    '--audio', 'wav', '--wav', str(args.wav.resolve()), '--wav-spread', '1',
-                   '--calls', str(calls), '--workers', '1', '--affinity', 'physical',
+                   '--calls', str(calls), '--workers', str(args.workers), '--affinity', args.affinity,
                    '--seconds', str(seconds), '--warmup', '1', '--seed', '174']
+        if args.cpus:
+            command += ['--cpus', args.cpus]
         log = args.output / f'{stage}-{calls}-{rep}-{name}.jsonl'
         proc = subprocess.run(command, capture_output=True, text=True, timeout=seconds + 40)
         log.write_text(proc.stdout + proc.stderr, encoding='utf-8')
@@ -49,29 +58,34 @@ def main():
         if event['corpus_fnv1a64'] != corpus:
             raise RuntimeError(f'Corpus mismatch in {log}')
         workers = event['workers']
-        if len(workers) != 1 or not workers[0]['pinned'] or workers[0]['cpu_id'] is None:
-            raise RuntimeError(f'Expected one pinned worker in {log}')
-        if cpu_id is None:
-            cpu_id = workers[0]['cpu_id']
-        if workers[0]['cpu_id'] != cpu_id:
-            raise RuntimeError(f'CPU changed within the paired experiment in {log}')
+        placement = tuple(worker['cpu_id'] for worker in workers)
+        if len(workers) != args.workers:
+            raise RuntimeError(f'Unexpected worker count in {log}')
+        if args.affinity != 'none':
+            if not all(worker['pinned'] for worker in workers) or None in placement or len(set(placement)) != args.workers:
+                raise RuntimeError(f'Expected distinct pinned workers in {log}')
+            if cpu_ids is None:
+                cpu_ids = placement
+            if placement != cpu_ids:
+                raise RuntimeError(f'CPU placement changed within the paired experiment in {log}')
         if event['timer'] != 'native' or event['timer_fallbacks']:
             raise RuntimeError(f'Native timer did not run without fallback in {log}')
         # One packet every 20 ms in each of the two directions.
         if event['expected_packets'] != calls * seconds * 100:
             raise RuntimeError(f'Unexpected admitted workload in {log}')
-        approved = (event['late'] == 0 and event['missing'] == 0 and
-                    workers[0]['cpu_percent'] <= args.cpu_budget)
+        max_worker_cpu = max(worker['cpu_percent'] for worker in workers)
+        approved = event['late'] == 0 and event['missing'] == 0 and max_worker_cpu <= args.cpu_budget
         return {'pass': approved, 'cpu_percent': event['cpu_percent_workers'],
+                'max_worker_cpu_percent': max_worker_cpu, 'cpu_ids': placement,
                 'expected_packets': event['expected_packets'], 'late': event['late'], 'missing': event['missing'],
                 'p99_ms': event['p99_ms'], 'wake_p99_ms': event['wake_p99_ms'],
                 'queue_p99_ms': event['queue_p99_ms'], 'service_p99_ms': event['service_p99_ms'],
-                'max_ms': event['max_ms'],
+                'p999_ms': event['p999_ms'], 'max_ms': event['max_ms'],
                 'log': log.name, 'checksum': event['checksum']}
 
-    def sample(stage, calls, seconds):
+    def sample(stage, calls, seconds, repetitions):
         records = {name: [] for name in engines}
-        for rep in range(1, 4):
+        for rep in range(1, repetitions + 1):
             order = list(engines)
             if rep % 2 == 0:
                 order.reverse()
@@ -86,10 +100,12 @@ def main():
         return records
 
     manifest = {'engines': {name: digest(path) for name, path in engines.items()},
-                'wav_sha256': digest(args.wav), 'cpu_budget': args.cpu_budget, 'screen_seconds': 5,
-                'confirmation_seconds': args.confirm_seconds, 'repetitions': 3, 'offered_calls': loads}
+                'wav_sha256': digest(args.wav), 'cpu_budget': args.cpu_budget, 'screen_seconds': args.screen_seconds,
+                'confirmation_seconds': args.confirm_seconds, 'repetitions': 3,
+                'confirmation_repetitions': args.confirm_repetitions, 'workers': args.workers,
+                'affinity': args.affinity, 'requested_cpus': args.cpus, 'offered_calls': loads}
     (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
-    screen = {calls: sample('screen', calls, 5) for calls in loads}
+    screen = {calls: sample('screen', calls, args.screen_seconds, 3) for calls in loads}
     validation = {}
     passed = dict.fromkeys(engines)
     for calls in reversed(loads):
@@ -97,12 +113,13 @@ def main():
             break
         if not any(passed[name] is None and all(row['pass'] for row in screen[calls][name]) for name in engines):
             continue
-        records = sample('confirm', calls, args.confirm_seconds)
+        records = sample('confirm', calls, args.confirm_seconds, args.confirm_repetitions)
         validation[calls] = records
         for name, rows in records.items():
             if passed[name] is None and all(row['pass'] for row in rows):
                 passed[name] = calls
-    summary = {**manifest, 'corpus_fnv1a64': corpus, 'cpu_id': cpu_id, 'screen': screen, 'confirmation': validation,
+    summary = {**manifest, 'corpus_fnv1a64': corpus, 'cpu_id': cpu_ids[0] if cpu_ids and len(cpu_ids) == 1 else None,
+               'cpu_ids': cpu_ids, 'screen': screen, 'confirmation': validation,
                'confirmed_sustainable_calls': passed}
     (args.output / 'summary.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
 

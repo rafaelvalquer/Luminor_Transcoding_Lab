@@ -465,9 +465,8 @@ def main():
         order = [name for block in blocks for name in block]
     else:
         rng.shuffle(order)
-    trial_orders = {rep: compiler_trial_order(order, rep, args.trial_order)
-                    for rep in range(args.start_repetition, args.start_repetition + args.repeat)}
-    manifest['trial_orders'] = trial_orders
+    manifest['trial_order'] = {'pattern': args.trial_order, 'initial': order,
+                               'start_repetition': args.start_repetition, 'repeat': args.repeat}
     (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     records = {}
     counters = ('fps', 'cpu_us_per_frame', 'cpu_percent_workers', 'p99_ms', 'p999_ms', 'late', 'missing')
@@ -485,8 +484,8 @@ def main():
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
         writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
-        for rep, cases_for_round in trial_orders.items():
-            for name in cases_for_round:
+        for rep in range(args.start_repetition, args.start_repetition + args.repeat):
+            for name in compiler_trial_order(order, rep, args.trial_order):
                 config = {'backend': 'baseline', 'calls': 200, 'workers': 1, 'seconds': args.seconds,
                           'warmup': args.warmup, 'direction': 'both', 'mode': 'throughput', 'law': 'pcma',
                           'traffic': 'staggered', 'audio': 'synthetic', 'ptime': 20, 'batch': 8,

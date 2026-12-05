@@ -23,5 +23,6 @@
 | EXP-085 | `702c4d5` | Perfil do pós-filtro | [Oito fases instrumentadas](../experiments/EXP-085-postfilter-stage-profile.md). Síntese de curto prazo, tilt e ganho lideraram em três entradas |
 | EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 | EXP-090 | `1d5c733`, `14383de` | Síntese AVX2 para lotes parciais | [Triagem com pacing e throughput](../experiments/EXP-090-partial-decoder-synthesis.md). Economia de 7,09% e 8,02% no decode com lotes de quatro e seis |
+| EXP-092 | `c665bde` | Matemática e encoder | [Limite por passagem](../experiments/EXP-092-whole-pass-bound.md). Exatidão conferida e descarte previsto abaixo de 0,34% em voz real |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

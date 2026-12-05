@@ -1,5 +1,6 @@
 #include "pulse_pairs_avx2.h"
 #include "pulse_gram_positive.h"
+#include "pulse_pass_observation.h"
 #include "fixed_target_avx2.h"
 
 #include <stdio.h>
@@ -95,6 +96,25 @@ static int check_gram_certificate(void)
            track_peaks[0].candidates[0].index == 2 && track_peaks[0].candidates[1].index == 7;
 }
 
+static int check_pass_bound(void)
+{
+    int16_t corr[40] = {0};
+    int32_t maxima[3] = {0};
+    corr[35] = 8192;
+    corr[1] = 7;
+    corr[17] = 37;
+    if (!lum_pulse_pass_maxima(corr, maxima) || maxima[0] != 8192 || maxima[1] != 7 || maxima[2] != 37) return 0;
+    corr[39] = 8193;
+    if (lum_pulse_pass_maxima(corr, maxima)) return 0;
+    corr[39] = INT16_MIN;
+    if (lum_pulse_pass_maxima(corr, maxima)) return 0;
+
+    return lum_pulse_pass_cannot_win(100, 3, 4, 3, 81, 81) &&
+           !lum_pulse_pass_cannot_win(100, 3, 4, 3, 80, 81) &&
+           lum_pulse_pass_cannot_win(INT32_MAX, 16384, 8192, 8192, INT32_C(1073741824), INT32_MAX) &&
+           !lum_pulse_pass_cannot_win(INT32_MAX, 16384, 8192, 8192, INT32_C(1073741823), INT32_MAX);
+}
+
 static int check_bound_edges(void)
 {
     static const struct {
@@ -164,7 +184,7 @@ int main(void)
         puts("SKIP AVX2 unavailable");
         return 0;
     }
-    if (!check_gram_certificate() || !check_bound_edges()) return 1;
+    if (!check_gram_certificate() || !check_pass_bound() || !check_bound_edges()) return 1;
     unsigned rows_pruned = 0;
     uint32_t random = 174, target_random = 287;
     for (int trial = 0; trial < 4096; ++trial) {

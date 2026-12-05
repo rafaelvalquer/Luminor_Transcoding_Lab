@@ -19,6 +19,7 @@ def main():
     parser.add_argument('--wav', type=Path, required=True)
     parser.add_argument('--calls', type=int, action='append', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--resume', action='store_true', help='continue an existing run with the same inputs and settings')
     parser.add_argument('--cpu-budget', type=float, default=85)
     parser.add_argument('--workers', type=int, default=1)
     parser.add_argument('--affinity', choices=('physical', 'smt', 'none'), default='physical')
@@ -39,7 +40,7 @@ def main():
     if args.cpus and args.affinity == 'none':
         parser.error('Explicit CPUs require pinned affinity')
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
-    args.output.mkdir(parents=True)
+    args.output.mkdir(parents=True, exist_ok=args.resume)
     corpus = None
     cpu_ids = None
 
@@ -53,10 +54,22 @@ def main():
         if args.cpus:
             command += ['--cpus', args.cpus]
         log = args.output / f'{stage}-{calls}-{rep}-{name}.jsonl'
-        proc = subprocess.run(command, capture_output=True, text=True, timeout=seconds + args.warmup + 40)
-        log.write_text(proc.stdout + proc.stderr, encoding='utf-8')
-        proc.check_returncode()
-        event = next(e for e in map(json.loads, proc.stdout.splitlines()) if e['type'] == 'result')
+        if args.resume and log.is_file():
+            output = log.read_text(encoding='utf-8')
+        else:
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=seconds + args.warmup + 40)
+            if proc.returncode:
+                log.with_suffix('.failed.log').write_text(proc.stdout + proc.stderr, encoding='utf-8')
+                proc.check_returncode()
+            output = proc.stdout
+            temporary = log.with_suffix('.tmp')
+            temporary.write_text(output, encoding='utf-8')
+            temporary.replace(log)
+        events = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
+        results = [event for event in events if event.get('type') == 'result']
+        if len(results) != 1:
+            raise RuntimeError(f'Expected exactly one completed result in {log}')
+        event, = results
         if corpus is None:
             corpus = event['corpus_fnv1a64']
         if event['corpus_fnv1a64'] != corpus:
@@ -109,7 +122,12 @@ def main():
                 'confirmation_repetitions': args.confirm_repetitions, 'workers': args.workers,
                 'warmup_seconds': args.warmup, 'law': args.law,
                 'affinity': args.affinity, 'requested_cpus': args.cpus, 'offered_calls': loads}
-    (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    manifest_path = args.output / 'manifest.json'
+    if args.resume:
+        if not manifest_path.is_file() or json.loads(manifest_path.read_text(encoding='utf-8')) != manifest:
+            parser.error('Existing manifest must match this run before resuming')
+    else:
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     screen = {calls: sample('screen', calls, args.screen_seconds, 3) for calls in loads}
     validation = {}
     passed = dict.fromkeys(engines)

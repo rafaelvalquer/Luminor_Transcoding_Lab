@@ -30,5 +30,6 @@
 | EXP-091 | `codex/v061-exp091` | Síntese de curto prazo do pós-filtro | [Gate e contrastes](../experiments/EXP-091-batched-postfilter-synthesis.md). Gate O3 e Native+LTO passou. Redução de CPU no Ryzen de 11,41% em decode e 1,51% no bidirecional contra o braço em pares |
 | EXP-092 | `c665bde` | Matemática e encoder | [Limite por passagem](../experiments/EXP-092-whole-pass-bound.md). Exatidão conferida e descarte previsto abaixo de 0,34% em voz real |
 | EXP-093 | `7c4bf45` | Compiladores e Xeon | Matriz GCC com avaliação EN e treino PT separados, em execução |
+| EXP-099 | `codex/v061-exp099` | Compiladores e validação | [Controle PGO portátil](../experiments/EXP-099-portable-pgo.md). Gate GCC Linux definido. Medições pareadas pendentes |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

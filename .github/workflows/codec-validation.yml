@@ -50,6 +50,36 @@ jobs:
           --family postfilter-residual-avx2-partial --family pulse-pairs-gram-positive
           --family postfilter-residual-avx2-short-term --family fixed-g1-rcm-n2 --family fixed-g1-rcm-n3
           --characterize-approximate
+      - name: Train and validate portable and native GCC PGO
+        if: matrix.name == 'GCC'
+        run: |
+          python3 tools/compiler_matrix.py --work-dir build/ci-pgo --jobs 2 --train-seconds 1 \
+            --cc gcc --cxx g++ --family baseline --variant pgo-portable --variant pgo
+          python3 - <<'PY'
+          import json
+          import shlex
+          from pathlib import Path
+
+          run = Path('build/ci-pgo')
+          manifest = json.loads((run / 'manifest.json').read_text())
+          for target in ('baseline-pgo-portable', 'baseline-pgo'):
+              result = manifest['validation'][f'{target}/baseline']
+              assert result['passed'] and result['decoder_state_bytes'] > 0, result
+              assert result['decoder_state_sha256'] == manifest['reference']['decoder_state_sha256']
+              assert manifest['profiles'][target], target
+              for phase, flag in (('generate', '-fprofile-generate='), ('use', '-fprofile-use=')):
+                  commands = json.loads((run / f'configure-{phase}-flags.json').read_text())
+                  codec = [shlex.split(row['command']) for row in commands
+                           if f'CMakeFiles/codec_{target}.dir/' in row['command']]
+                  assert codec, (target, phase)
+                  for argv in codec:
+                      assert any(arg.startswith(flag) for arg in argv), (target, phase)
+                      assert ('-march=native' in argv) == (target == 'baseline-pgo'), argv
+                      assert not any(arg.startswith('-flto') for arg in argv), argv
+                      if phase == 'use':
+                          assert {'-Werror=missing-profile', '-Werror=coverage-mismatch'} <= set(argv), argv
+          print('GCC PGO consumed distinct portable and native profiles with exact decoder states.')
+          PY
       - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
           ${{ matrix.cc }} -O1 -g -DLUM_TEST_SYNTHESIS_PAIRS -fsanitize=address,undefined \

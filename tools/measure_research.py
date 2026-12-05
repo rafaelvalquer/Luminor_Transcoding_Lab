@@ -12,11 +12,13 @@ import subprocess
 import uuid
 
 if __package__:
-    from .compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
-                                  POSTFILTER_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
+    from .compiler_matrix import (APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
+                                  DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, POSTFILTER_FAMILIES,
+                                  PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY)
 else:
-    from compiler_matrix import (APPROXIMATE_FAMILIES, DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES,
-                                 POSTFILTER_FAMILIES, PULSE_FAMILIES, PULSE_PAIRS_FAMILIES)
+    from compiler_matrix import (APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
+                                 DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, POSTFILTER_FAMILIES,
+                                 PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY)
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -126,9 +128,24 @@ def cases(group, machine):
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
         decoder_variants = (('o3', 'baseline-o3'), ('lto', 'baseline-lto-control'),
                             ('native-lto', 'baseline-native-lto'))
-        decoder_cases = [f'{family}-{variant}' for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES)
+        decoder_cases = [f'{family}-{variant}' for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES,
+                                                              WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
                          for variant, _ in decoder_variants]
         wrap_controls = {'o3': 'fixed-wrap', 'lto': 'fixed-wrap-lto', 'native-lto': 'fixed-wrap-native-lto'}
+        combined_contrasts = [
+            (f'{left}-{variant}', f'{right}-{variant}')
+            for variant, _ in decoder_variants
+            for encoder in COMBINED_ENCODERS
+            for left, right in (
+                (encoder, f'{encoder}-decoder-pairs'),
+                (encoder, f'{encoder}-residual'),
+                (f'{encoder}-decoder-pairs', f'{encoder}-decoder-pairs-residual'),
+                (f'{encoder}-residual', f'{encoder}-decoder-pairs-residual'),
+                ('postfilter-residual-avx2-pairs', f'{encoder}-decoder-pairs-residual'),
+                (f'{encoder}-decoder-pairs-residual', f'{encoder}-decoder-persistent-residual'),
+                (WRAP_PAIRS_FAMILY, f'{encoder}-decoder-pairs'),
+            )
+        ]
         pairs.update({case: (f'lab-{case}', 'baseline') for case in
                       pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
@@ -162,7 +179,12 @@ def cases(group, machine):
                                        ('fused', 'bounded'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo]
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
-                   for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES)]
+                   for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)]
+                + combined_contrasts
+                + [(f'decoder-batch-avx2-pairs-{variant}', f'{WRAP_PAIRS_FAMILY}-{variant}')
+                   for variant, _ in decoder_variants]
+                + [(f'{WRAP_PAIRS_FAMILY}-{variant}', f'postfilter-residual-avx2-pairs-{variant}')
+                   for variant, _ in decoder_variants]
                 + [(control, wrap_controls[variant]) for variant, control in decoder_variants
                    if variant != 'lto']
                 + [(wrap_controls[variant], f'postfilter-residual-avx2-{variant}')
@@ -235,7 +257,7 @@ def main():
             parser.error('Approximate encoders require --direction encode or both')
         configs.update({name: {'binary': f'lab-{name}', 'backend': 'baseline'} for name in approximate})
         contrasts.extend((control, name) for name, control in approximate.items())
-    decoder_prefixes = ('decoder-batch-', 'postfilter-residual-')
+    decoder_prefixes = ('decoder-batch-', 'postfilter-residual-', f'{WRAP_PAIRS_FAMILY}-')
     if args.group == 'compiler' and args.direction not in ('decode', 'both'):
         if any(name.startswith(decoder_prefixes) for name in args.case or ()):
             parser.error('decoder comparisons require --direction decode or both')
@@ -256,6 +278,7 @@ def main():
         unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-'))
         unavailable_isa.update(name for name in configs if name.startswith('decoder-batch-avx2-'))
         unavailable_isa.update(name for name in configs if name.startswith('postfilter-residual-'))
+        unavailable_isa.update(name for name in configs if name.startswith(f'{WRAP_PAIRS_FAMILY}-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -338,9 +361,13 @@ def main():
                         frozen_fingerprint = fingerprint
                     if not fingerprint or fingerprint != frozen_fingerprint:
                         raise RuntimeError(f'{trial_id}: frozen decode corpus fingerprint differs')
-                if name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
+                decoder_batched = name.startswith(('decoder-batch-', f'{WRAP_PAIRS_FAMILY}-',
+                                                   'postfilter-residual-avx2-pairs-',
+                                                   *(f'{encoder}-decoder-' for encoder in COMBINED_ENCODERS)))
+                running_decoder = config['direction'] in ('decode', 'both')
+                if running_decoder and decoder_batched and not metrics.get('decoder_full_batches'):
                     raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
-                if name.startswith('decoder-batch-avx2-persistent-') and not metrics.get('decoder_cached_history_hits'):
+                if running_decoder and decoder_batched and '-persistent-' in name and not metrics.get('decoder_cached_history_hits'):
                     raise RuntimeError(f'{trial_id}: no decoder history was reused between batches')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):

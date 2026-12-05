@@ -15,10 +15,10 @@ import tarfile
 from uuid import uuid4
 
 if __package__:
-    from .compiler_matrix import UBSAN_FAMILIES
+    from .compiler_matrix import UBSAN_FAMILIES, WRAP_PAIRS_FAMILY
     from .measure_research import cases as research_cases
 else:
-    from compiler_matrix import UBSAN_FAMILIES
+    from compiler_matrix import UBSAN_FAMILIES, WRAP_PAIRS_FAMILY
     from measure_research import cases as research_cases
 
 VALIDATION_TARGETS = (
@@ -181,7 +181,7 @@ def validate_plan(path, allowed_targets):
 
 
 def run_matrix(args, source, output, cc, cxx, env):
-    decoder_prefixes = ("decoder-batch-", "postfilter-residual-avx2")
+    decoder_prefixes = ("decoder-batch-", "postfilter-residual-", WRAP_PAIRS_FAMILY)
     if (args.matrix_benchmark and args.family and all(f.startswith(decoder_prefixes) for f in args.family)
             and not set(args.matrix_direction or ()).intersection({"decode", "both"})):
         raise ValueError("Decoder-only benchmarks require --matrix-direction decode or both")

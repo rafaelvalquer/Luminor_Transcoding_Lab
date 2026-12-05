@@ -30,7 +30,12 @@ PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", 
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
                           "decoder-batch-avx2-persistent")
 POSTFILTER_FAMILIES = ("postfilter-residual-avx2", "postfilter-residual-avx2-pairs")
-UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES, *POSTFILTER_FAMILIES)
+COMBINED_ENCODERS = ("pulse-pairs-fused", "pulse-pairs-indexed-target")
+COMBINED_SUFFIXES = ("decoder-pairs", "residual", "decoder-pairs-residual", "decoder-persistent-residual")
+COMBINED_FAMILIES = tuple(f"{encoder}-{suffix}" for encoder in COMBINED_ENCODERS for suffix in COMBINED_SUFFIXES)
+WRAP_PAIRS_FAMILY = "fixed-wrap-decoder-pairs"
+UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES, *POSTFILTER_FAMILIES,
+                  WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
     "candidate": ("scalar", "avx2-pitch", "avx2-combined", "avx2-lpc-fast", "avx2-combined-multi", "avx2-auto", "avx2-soa"),
@@ -213,7 +218,9 @@ class MatrixRun:
                 if states != ref_states:
                     raise RuntimeError(f"{kind}/{mode} failed decoder state comparison")
                 state_args[0].unlink()
-            if kind.startswith(("decoder-batch-", "postfilter-residual-avx2-pairs-")):
+            batched = kind.startswith(("decoder-batch-", "postfilter-residual-avx2-pairs-",
+                                       f"{WRAP_PAIRS_FAMILY}-", *(f"{name}-decoder-" for name in COMBINED_ENCODERS)))
+            if batched:
                 output = trace_log.read_text(encoding="utf-8")
                 for key, label in (("decoder_full_batches", "full decoder batches"),
                                    ("decoder_avx2_batches", "decoder AVX2 batches"),
@@ -224,9 +231,9 @@ class MatrixRun:
                     raise RuntimeError(f"{kind}/{mode} did not exercise a full decoder batch")
                 if result["decoder_states_checked"] != sum(result["trace_frames"].values()):
                     raise RuntimeError(f"{kind}/{mode} did not compare decoder state for every frame")
-                if kind.startswith(("decoder-batch-avx2-", "postfilter-residual-avx2-pairs-")):
+                if not kind.startswith("decoder-batch-scalar-"):
                     result["decoder_simd_executed"] = result["decoder_avx2_batches"] > 0
-                if kind.startswith("decoder-batch-avx2-persistent-"):
+                if "persistent-" in kind:
                     hits = re.search(r"decoder cached history hits: (\d+)", output)
                     result["decoder_cached_history_hits"] = int(hits[1]) if hits else 0
                     if result["decoder_simd_executed"] and not result["decoder_cached_history_hits"]:
@@ -234,7 +241,7 @@ class MatrixRun:
             if kind.startswith("pitch-parallel-"):
                 variant = re.fullmatch(r"pitch-parallel-(.+?)-(?:o3|lto|native-lto|pgo-lto)", kind)
                 result["pitch_simd_executed"] = variant[1] in self.manifest["pitch_kernels"]
-            if kind.startswith("postfilter-residual-") and "decoder_simd_executed" not in result:
+            if not batched and kind.startswith(("postfilter-residual-", *(f"{name}-residual-" for name in COMBINED_ENCODERS))):
                 result["decoder_simd_executed"] = self.manifest["runtime_avx2"]
             if approximate:
                 payload_changes = pcm_changes = 0
@@ -289,7 +296,8 @@ class MatrixRun:
                     reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "lto", "native-lto", "pgo-lto"):
                     reason = "Pitch Candidate Parallel supports O3, LTO, Native+LTO and PGO+LTO"
-                elif family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES) and variant not in ("o3", "lto", "native-lto"):
+                elif (family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
+                      and variant not in ("o3", "lto", "native-lto")):
                     reason = "Decoder batch experiments support O3, LTO and Native+LTO"
                 elif variant.startswith("pgo") and support["compiler"] != "GNU":
                     reason = "PGO matrix requires GCC"
@@ -307,13 +315,15 @@ class MatrixRun:
                     entries.append((kind, active, variant.startswith("pgo")))
 
         reference = self.output / "baseline.trace"
-        has_postfilter = any(kind.startswith("postfilter-residual-") for kind, _, _ in entries)
-        state_args = (self.output / "baseline-decoder.states",) if has_postfilter else ()
+        state_families = (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
+        capture_states = any(kind.startswith(tuple(f"{family}-" for family in state_families))
+                             for kind, _, _ in entries)
+        state_args = (self.output / "baseline-decoder.states",) if capture_states else ()
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference, *state_args)
         ref = reference.read_bytes()
         self.manifest["reference"] = {"sha256": digest(ref), "trace_frames": trace_counts(ref)}
         ref_states = None
-        if has_postfilter:
+        if capture_states:
             ref_states = state_args[0].read_bytes()
             if not ref_states:
                 raise RuntimeError("Reference trace did not write decoder states")
@@ -341,9 +351,10 @@ class MatrixRun:
             self.manifest["pitch_kernels"] = [line.split()[1].rstrip(":") for line in
                                                 checks.read_text(encoding="utf-8").splitlines()
                                                 if line.startswith("PASS ")]
+        state_prefixes = tuple(f"{family}-" for family in ("baseline", "fixed-wrap", *COMBINED_ENCODERS, *state_families))
         for kind, modes, pgo in entries:
             if not pgo:
-                states = ref_states if kind.startswith(("baseline-", "fixed-wrap-", "postfilter-residual-")) else None
+                states = ref_states if kind.startswith(state_prefixes) else None
                 self.validate(kind, modes, ref, states)
 
         pgo_entries = [(kind, modes) for kind, modes, pgo in entries if pgo]

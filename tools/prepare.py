@@ -260,12 +260,17 @@ def add_fixed_g1_rcm(source):
     source = replace(source, '#include "fixedCodebookSearch.h"', '''#include "fixedCodebookSearch.h"
 #ifdef LUM_FIXED_G1_RCM
 #include "fixed_g1_rcm.h"
+#ifndef LUM_FIXED_G1_RCM_KEEP
+#define LUM_FIXED_G1_RCM_KEEP LUM_RCM_MAX_KEEP
+#endif
 _Static_assert(L_SUBFRAME == LUM_RCM_SUBFRAME, "Fixed-G1-RCM size must match the codec subframe");
+_Static_assert(LUM_FIXED_G1_RCM_KEEP >= LUM_RCM_MIN_KEEP && LUM_FIXED_G1_RCM_KEEP <= LUM_RCM_MAX_KEEP,
+               "Fixed-G1-RCM retains two to four candidates per free track");
 #endif''')
     search = '\t/* search for impulses leading to a max in C^2/E : spec 3.8.1 eq53 */'
     source = replace(source, search, '''#ifdef LUM_FIXED_G1_RCM
 \tint pulse[LUM_RCM_TRACKS];
-\tif (lum_fixed_g1_rcm(correlationSignal, Phi, pulse)) {
+\tif (lum_fixed_g1_rcm(correlationSignal, Phi, pulse, LUM_FIXED_G1_RCM_KEEP)) {
 \t\ti0 = pulse[0]; i1 = pulse[1]; i2 = pulse[2]; i3 = pulse[3];
 \t\tjx = i3 % 5 - 3;
 \t} else {

@@ -18,13 +18,14 @@
 | EXP-079 | `codex/v06-integration` | Estado SoA e microarquitetura | [Histórico de síntese persistente](../experiments/EXP-079-decoder-persistent-history.md). Trace e Annex A passaram. Throughput em execução |
 | EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
 | EXP-081 | `c6aee2b`, `d1b2a1c` | Resíduo AVX2 do pós-filtro | [Ablação e confirmação](../experiments/EXP-081-postfilter-residual-avx2.md). D economizou 2,85% de CPU no bidirecional do Xeon em dez pares. Capacidade sob pacing pendente |
-
-Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.
 | EXP-082 | `aec5946` | Matemática e AVX2 | [Certificado de energia positiva](../experiments/EXP-082-pulse-gram-positive.md). Cobertura integral em Annex A e voz EN/PT. Regressão de CPU frente a Fused na triagem |
 | EXP-083 | `92ea296`, `9ec84df` | Composição exata C1–C8 | [Triagem e confirmação](../experiments/EXP-083-combined-exact-engine.md). C7 e C8 pouparam 6,90% e 7,46% no Xeon. C4 foi o melhor na triagem Ryzen Windows |
+| EXP-084 | `0648f70`, `codex/v061-exp084` | Matemática e qualidade | [Fixed-G1-RCM N=2/3/4](../experiments/EXP-084-fixed-g1-rcm-width.md). Interoperabilidade confirmada. Todas as larguras reprovaram na fala limpa |
 | EXP-085 | `702c4d5` | Perfil do pós-filtro | [Oito fases instrumentadas](../experiments/EXP-085-postfilter-stage-profile.md). Síntese de curto prazo, tilt e ganho lideraram em três entradas |
 | EXP-086 | `codex/v061-exp086` | Controles Debian do RTPengine | [Protocolo](../experiments/EXP-086-rtpengine-debian-controls.md). 200 pacotes/direção iguais em A/B/C/D e rollback, carga e SRTP pendentes |
 | EXP-087 | `codex/v061-exp087` | Escalonamento, steal e throttling no Xeon | [Protocolo](../experiments/EXP-087-xeon-scheduler-counters.md). 100 ensaios no Xeon, zero perdas e dois ensaios com atrasos e steal observável |
 | EXP-088 | `codex/v061-exp088` | Capacidade sustentável no Ryzen | [Protocolo](../experiments/EXP-088-ryzen-realtime-capacity.md). Worker placement, três gates de prazo e confirmação de 30 minutos |
 | EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 | EXP-090 | `1d5c733`, `14383de` | Síntese AVX2 para lotes parciais | [Triagem com pacing e throughput](../experiments/EXP-090-partial-decoder-synthesis.md). Economia de 7,09% e 8,02% no decode com lotes de quatro e seis |
+
+Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

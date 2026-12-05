@@ -6,7 +6,7 @@
 | P1 | Resíduo AVX2, EXP-081 | Ablação nos dois hosts e confirmação Xeon | Prazos sob pacing |
 | P2 | Fused/Indexed Target com pares, persistência e resíduo | Matriz C1–C8 medida, C7 e C8 confirmados no Xeon | Confirmar Ryzen e medir capacidade dos melhores braços |
 | P3 | Ocupação real de SoA | Chegadas fixas, alinhadas e escalonadas medidas | Jitter por pacote, perdas e ciclo de vida em RTP real |
-| P4 | Fixed-G1-RCM N=2/3/4 | N=4 medido | Candidatos visitados, interoperabilidade, ViSQOL e escuta por idioma e ruído |
+| P4 | Fixed-G1-RCM N=2/3/4 | [Reprovado para promoção no EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md) | Uma nova hipótese deve satisfazer a margem em fala limpa e ruidosa, com interoperabilidade e escuta controlada |
 | P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused | Avaliar poda de passagem completa com limite seguro |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Sem capacidade confirmada | Repetições sem perdas ou atrasos e confirmação de 30 minutos |

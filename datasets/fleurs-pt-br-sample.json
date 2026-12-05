@@ -1,0 +1,45 @@
+{
+  "source": "https://huggingface.co/datasets/google/fleurs",
+  "source_revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+  "archive": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/pt_br/audio/test.tar.gz",
+  "language": "pt-BR",
+  "license": "CC-BY-4.0",
+  "selections": [
+    {
+      "file": "10047022047800689031.wav",
+      "member": "test/10047022047800689031.wav",
+      "bytes": 871738,
+      "sha256": "810845723a7d5c35d12bada43c6fafe612042ed3e37ed4e6c8de3f6e6cc2ee35"
+    },
+    {
+      "file": "10083615766068544069.wav",
+      "member": "test/10083615766068544069.wav",
+      "bytes": 537658,
+      "sha256": "41624139a1ca1213a461a97ed4e2641e5fb27a3a4e1a783fd834f0197ab1beae"
+    },
+    {
+      "file": "10103427908302527934.wav",
+      "member": "test/10103427908302527934.wav",
+      "bytes": 683578,
+      "sha256": "67d1875b08d9c67f684c20a5f479f3d59fcb876f55a61d1ba3ed5333d748bd9e"
+    },
+    {
+      "file": "10116774789336634117.wav",
+      "member": "test/10116774789336634117.wav",
+      "bytes": 814138,
+      "sha256": "2d2283d3e1c3468df711daf078a500531de647861672cad30449e04a3d1a4795"
+    },
+    {
+      "file": "10124265429093233069.wav",
+      "member": "test/10124265429093233069.wav",
+      "bytes": 921658,
+      "sha256": "783315e176d5599fbd46f3d696703558b8537b1028cb3cbdabde08a01a8124c0"
+    },
+    {
+      "file": "101298017130488094.wav",
+      "member": "test/101298017130488094.wav",
+      "bytes": 564538,
+      "sha256": "db729c64e6d8edccb87656edbab2e8c9cb7be1feb2e05e40f3243341c6e8e732"
+    }
+  ]
+}

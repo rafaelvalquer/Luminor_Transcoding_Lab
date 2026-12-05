@@ -12,42 +12,39 @@ static int32_t ref_signed(int64_t value, unsigned width) {
     return (int32_t)value;
 }
 
-static double singleton(const int16_t corr[40], const int32_t phi[40][40], int position) {
-    return (double)corr[position] * corr[position] / phi[position][position];
+static int32_t square_at(const int16_t corr[40], int position) {
+    const int32_t value = corr[position];
+    return value * value;
 }
 
 /* Independent reference. Find each rank by repeated full-track scans,
  * then form the energy from all ten matrix entries at every leaf. */
-static bool reference(const int16_t corr[40], const int32_t phi[40][40], int chosen[4]) {
+static bool reference(const int16_t corr[40], const int32_t phi[40][40], int chosen[4], int keep) {
     int top[4][4];
-    double pivot_score = -1;
     int pivot = 0;
     for (int i = 0; i < 40; ++i) {
         if (phi[i][i] <= 0) return false;
-        const double score = singleton(corr, phi, i);
-        if (score > pivot_score) {
-            pivot_score = score;
+        if ((int64_t)square_at(corr, i) * phi[pivot][pivot] >
+            (int64_t)square_at(corr, pivot) * phi[i][i]) {
             pivot = i;
         }
     }
     const int pivot_track = pivot % 5 < 3 ? pivot % 5 : 3;
     int count[4];
     for (int track = 0; track < 4; ++track) {
-        count[track] = track == pivot_track ? 1 : 4;
+        count[track] = track == pivot_track ? 1 : keep;
         if (track == pivot_track) {
             top[track][0] = pivot;
             continue;
         }
         bool used[40] = {false};
-        for (int rank = 0; rank < 4; ++rank) {
-            double best = -1;
-            int position = 0;
+        for (int rank = 0; rank < keep; ++rank) {
+            int position = -1;
             for (int i = 0; i < 40; ++i) {
                 const int physical = i % 5;
                 if (used[i] || (physical < 3 ? physical : 3) != track) continue;
-                const double score = singleton(corr, phi, i);
-                if (score > best) {
-                    best = score;
+                if (position < 0 || (int64_t)square_at(corr, i) * phi[position][position] >
+                    (int64_t)square_at(corr, position) * phi[i][i]) {
                     position = i;
                 }
             }
@@ -55,7 +52,7 @@ static bool reference(const int16_t corr[40], const int32_t phi[40][40], int cho
             top[track][rank] = position;
         }
     }
-    double best = -1;
+    int32_t best_square = -1, best_energy = 1;
     int winner[4] = {0};
     for (int a = 0; a < count[0]; ++a)
         for (int b = 0; b < count[1]; ++b)
@@ -70,9 +67,10 @@ static bool reference(const int16_t corr[40], const int32_t phi[40][40], int cho
                     const int32_t energy = ref_signed(total, 32);
                     if (energy <= 0) return false;
                     const int32_t correlation = ref_signed(sum, 16);
-                    const double score = (double)correlation * correlation / energy;
-                    if (score > best) {
-                        best = score;
+                    const int32_t square = correlation * correlation;
+                    if ((int64_t)square * best_energy > (int64_t)best_square * energy) {
+                        best_square = square;
+                        best_energy = energy;
                         memcpy(winner, p, sizeof(winner));
                     }
                 }
@@ -81,10 +79,16 @@ static bool reference(const int16_t corr[40], const int32_t phi[40][40], int cho
 }
 
 static int check(const int16_t corr[40], const int32_t phi[40][40]) {
-    int expected[4] = {-1, -1, -1, -1};
-    int actual[4] = {-1, -1, -1, -1};
-    if (reference(corr, phi, expected) != lum_fixed_g1_rcm(corr, phi, actual)) return 0;
-    return memcmp(expected, actual, sizeof(expected)) == 0;
+    for (int keep = LUM_RCM_MIN_KEEP; keep <= LUM_RCM_MAX_KEEP; ++keep) {
+        int expected[4] = {-1, -1, -1, -1};
+        int actual[4] = {-1, -1, -1, -1};
+        if (reference(corr, phi, expected, keep) != lum_fixed_g1_rcm(corr, phi, actual, keep) ||
+            memcmp(expected, actual, sizeof(expected))) {
+            fprintf(stderr, "Fixed-G1-RCM N=%d differs from the independently ranked search\n", keep);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static uint32_t next_random(uint32_t *state) {
@@ -99,14 +103,21 @@ int main(void) {
     /* All scores tie. Indices 3 and 4 belong to the same logical track. */
     const int earliest[4] = {0, 1, 2, 3};
     int chosen[4];
-    if (!lum_fixed_g1_rcm(corr, phi, chosen) || memcmp(chosen, earliest, sizeof(earliest))) return 1;
+    for (int keep = LUM_RCM_MIN_KEEP; keep <= LUM_RCM_MAX_KEEP; ++keep) {
+        if (!lum_fixed_g1_rcm(corr, phi, chosen, keep) || memcmp(chosen, earliest, sizeof(earliest))) return 1;
+    }
 
     corr[0] = 10;
     phi[0][0] = 100;
     corr[5] = 9;
-    if (!lum_fixed_g1_rcm(corr, phi, chosen) || chosen[0] != 5) return 1;
+    for (int keep = LUM_RCM_MIN_KEEP; keep <= LUM_RCM_MAX_KEEP; ++keep) {
+        if (!lum_fixed_g1_rcm(corr, phi, chosen, keep) || chosen[0] != 5) return 1;
+    }
     corr[39] = INT16_MAX;
-    if (!lum_fixed_g1_rcm(corr, phi, chosen) || chosen[3] != 39 || !check(corr, phi)) return 1;
+    for (int keep = LUM_RCM_MIN_KEEP; keep <= LUM_RCM_MAX_KEEP; ++keep) {
+        if (!lum_fixed_g1_rcm(corr, phi, chosen, keep) || chosen[3] != 39) return 1;
+    }
+    if (!check(corr, phi)) return 1;
 
     phi[0][0] = 0;
     if (!check(corr, phi)) return 1;
@@ -120,8 +131,30 @@ int main(void) {
         for (int j = 0; j < i; ++j) phi[i][j] = phi[j][i] = 1;
     if (!check(corr, phi)) return 1;
 
-    /* Bound the energies here so distinct rational scores are separated
-     * by more than a rounding step of the independent double oracle. */
+    memset(corr, 0, sizeof(corr));
+    memset(phi, 0, sizeof(phi));
+    for (int i = 0; i < 40; ++i) phi[i][i] = 100;
+    corr[0] = 100;
+    for (int rank = 0; rank < 4; ++rank) {
+        const int position = 1 + 5 * rank;
+        corr[position] = (int16_t)(90 - rank);
+        phi[0][position] = phi[position][0] = -10 * rank;
+    }
+    /* Lower-ranked singletons become better full candidates as N grows. */
+    for (int keep = LUM_RCM_MIN_KEEP; keep <= LUM_RCM_MAX_KEEP; ++keep) {
+        if (!lum_fixed_g1_rcm(corr, phi, chosen, keep) || chosen[1] != 1 + 5 * (keep - 1)) return 1;
+    }
+    if (!check(corr, phi)) return 1;
+
+    /* Only N=4 visits the newly degenerate candidate. Fallback leaves the output intact. */
+    phi[0][16] = phi[16][0] = -400;
+    if (!check(corr, phi)) return 1;
+    if (!lum_fixed_g1_rcm(corr, phi, chosen, 3)) return 1;
+    const int before_fallback[4] = {chosen[0], chosen[1], chosen[2], chosen[3]};
+    if (lum_fixed_g1_rcm(corr, phi, chosen, 4) || memcmp(chosen, before_fallback, sizeof(chosen))) return 1;
+    if (lum_fixed_g1_rcm(corr, phi, chosen, 1) || lum_fixed_g1_rcm(corr, phi, chosen, 5) ||
+        memcmp(chosen, before_fallback, sizeof(chosen))) return 1;
+
     uint32_t random = 722;
     for (int trial = 0; trial < 4096; ++trial) {
         for (int i = 0; i < 40; ++i) {
@@ -137,6 +170,6 @@ int main(void) {
             return 1;
         }
     }
-    puts("PASS Fixed-G1-RCM N=4 against independent search on 4096 subframes and boundary cases");
+    puts("PASS Fixed-G1-RCM N=2/3/4 against independent search on 4096 subframes per width and boundary cases");
     return 0;
 }

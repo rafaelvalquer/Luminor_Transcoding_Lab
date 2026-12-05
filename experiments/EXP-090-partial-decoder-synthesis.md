@@ -29,7 +29,7 @@ Dez pares por largura usaram o mesmo G.729 congelado, 200 chamadas de decode, CP
 
 | Lote máximo | C6 µs/quadro | Parcial µs/quadro | Economia de CPU pareada, IC95% |
 |---|---:|---:|---:|
-| 4 | 2,298 | 2,145 | 7,09% [3,23%, 8,12%] |
+| 4 | 2,298 | 2,145 | 7,09% [3,22%, 8,12%] |
 | 6 | 2,256 | 2,078 | 8,02% [7,39%, 9,34%] |
 | 8 | 2,051 | 2,040 | 0,41% [−0,67%, 1,68%] |
 

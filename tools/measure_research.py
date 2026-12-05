@@ -188,6 +188,7 @@ def cases(group, machine):
         }
         pulse_cases = [f'{family}-native-lto' for family in PULSE_FAMILIES]
         pulse_portable = [f'{family}-lto' for family in PULSE_PAIRS_FAMILIES]
+        encoder_o3 = [f'{family}-o3' for family in COMBINED_ENCODERS]
         pitch_lto = [f'{family}-native-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_portable = [f'{family}-lto' for family in PITCH_PARALLEL_FAMILIES]
         pitch_pgo = [f'{family}-pgo-lto' for family in PITCH_PARALLEL_FAMILIES]
@@ -212,7 +213,7 @@ def cases(group, machine):
             )
         ]
         pairs.update({case: (f'lab-{case}', 'baseline') for case in
-                      pulse_cases + pulse_portable + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
+                      pulse_cases + pulse_portable + encoder_o3 + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -228,6 +229,7 @@ def cases(group, machine):
                 + [('baseline-o3', f'baseline-{variant}') for variant in
                    ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
                 + [('baseline-native-lto', case) for case in pitch_lto + pulse_cases]
+                + [('baseline-o3', case) for case in encoder_o3]
                 + [(control, case) for control in ('baseline-lto-control', 'fixed-wrap-lto')
                    for case in pitch_portable]
                 + [('baseline-lto-control', 'fixed-wrap-lto'),
@@ -470,12 +472,18 @@ def main():
                     if workers[0]['cpu_id'] != occupancy_cpu_id:
                         raise RuntimeError(f'{trial_id}: CPU changed within the occupancy experiment')
                     check_decoder_occupancy(trial_id, config, metrics, batched=not name.startswith('b1-'))
+                    if (name.startswith('partial-') and machine['avx2']
+                            and metrics.get('decoder_simd_min_width') != 4):
+                        raise RuntimeError(f'{trial_id}: expected the four-lane SIMD dispatch')
                 full_width_decode = (config['direction'] in ('decode', 'both') and config['batch'] >= 8
                                      and is_batched_decoder(name))
                 if full_width_decode and not metrics.get('decoder_full_batches'):
                     raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
                 if full_width_decode and '-persistent-' in name and not metrics.get('decoder_cached_history_hits'):
                     raise RuntimeError(f'{trial_id}: no decoder history was reused between batches')
+                if (name.startswith('postfilter-residual-avx2-partial-') and config['direction'] in ('decode', 'both')
+                        and config['batch'] >= 4 and not metrics.get('decoder_simd_frames')):
+                    raise RuntimeError(f'{trial_id}: partial SIMD decoder did not process frames')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):
                     raise RuntimeError(f"{trial_id}: {config['affinity']} affinity could not be applied")

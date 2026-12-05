@@ -16,4 +16,14 @@ O teste `pulse-pairs-test` inclui limites do certificado, sentinelas, desempates
 
 Compare O3, LTO portátil e Native+LTO contra Pulse Pairs Fused com as mesmas flags. Registre a incidência do certificado por corpus, o custo de encode e o efeito bidirecional. Use trace, PCM e bitstream de cada braço contra bcg729 e compare Annex A nos mesmos vetores. Uma série pareada contra B1 só faz sentido se o contraste isolado com Fused passar. Poda por limite de linha fica fora desta ablação.
 
-**Estado.** A build MinGW GCC 16.2 Native+LTO de `aec5946` passou nos 163.840 casos de correlação e nas 8.192 buscas de duas pistas por variante do oráculo AVX2. Fused e Gram Positive reproduziram PCM e bitstream de bcg729 nos 21.504 quadros do trace. Incidência em voz real, Annex A e custo pareado frente a Fused permanecem pendentes.
+## Validação e custo no Ryzen
+
+A build MinGW GCC 16.2 Native+LTO de `aec5946` passou nos 163.840 casos de correlação e nas 8.192 buscas de duas pistas por variante do oráculo AVX2. Fused e Gram Positive reproduziram PCM e bitstream de bcg729 nos 21.504 quadros do trace. Os 17.536 quadros de Annex A também conferiram contra bcg729. A instrumentação certificou todos os subquadros oferecidos nos vetores oficiais de encode e em voz real.
+
+| Entrada | Subquadros oferecidos | Subquadros certificados |
+|---|---:|---:|
+| Annex A | 16.552 | 16.552 |
+| LibriSpeech EN | 14.418 | 14.418 |
+| MLS PT | 36.990 | 36.990 |
+
+Na triagem sem contadores, cinco pares de 5 s após 2 s de aquecimento usaram 200 chamadas PCMA e um worker fixo. Gram Positive acrescentou 1,22% de CPU na mediana pareada do encode e 1,37% no bidirecional frente a Fused. O próximo contraste deve medir se a reutilização do certificado para podar linhas compensa o custo total. Fused segue como candidato de encoder no Xeon. [Evidências](evidence/exp-082-gram-positive.zip)

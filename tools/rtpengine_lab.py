@@ -61,7 +61,7 @@ def cpu_ticks(pid):
     return int(fields[11]) + int(fields[12])
 
 
-def exercise(process, encoded, packets):
+def exercise(process, encoded, pcma_input, packets):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control, \
          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as pcma, \
          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as g729:
@@ -98,7 +98,7 @@ def exercise(process, encoded, packets):
                 time.sleep(remaining)
             sequence = 10000 + index
             timestamp = 48000 + index * 160
-            payload = bytes((sample + sequence) & 255 for sample in range(160))
+            payload = pcma_input[160 * index:160 * (index + 1)]
             pcma.sendto(RTP.pack(0x80, 8, sequence, timestamp, 441) + payload, toward_g729)
             g729.sendto(RTP.pack(0x80, 18, sequence, timestamp, 442) + encoded[20 * index:20 * (index + 1)], toward_pcma)
             received['pcma'].append(rtp_payload(pcma.recv(4096), 8, 160))
@@ -112,7 +112,8 @@ def exercise(process, encoded, packets):
                     raise RuntimeError(f'{name}: RTP discontinuity {seq_a}/{ts_a} to {seq_b}/{ts_b}')
         command(control, {**dialogue, 'command': 'delete', 'to-tag': 'g729', 'delete delay': 0})
     return {'packets_per_direction': packets, 'wall_s': elapsed, 'cpu_s': (after - before) / os.sysconf('SC_CLK_TCK'),
-            'payload_sha256': {name: sha256(b''.join(row[0] for row in rows)).hexdigest() for name, rows in received.items()}}
+            'payload_sha256': {name: sha256(b''.join(row[0] for row in rows)).hexdigest() for name, rows in received.items()},
+            'packet_sha256': {name: [sha256(row[0]).hexdigest() for row in rows] for name, rows in received.items()}}
 
 
 def main():
@@ -120,6 +121,7 @@ def main():
     parser.add_argument('--rtpengine', type=Path, default=Path('/usr/bin/rtpengine'))
     parser.add_argument('--library-dir', type=Path)
     parser.add_argument('--g729-input', type=Path, required=True, help='trusted packed active speech, 20 bytes per packet')
+    parser.add_argument('--pcma-input', type=Path, help='raw 8 kHz A-law, 160 bytes per packet')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--packets', type=int, default=100)
     args = parser.parse_args()
@@ -128,6 +130,13 @@ def main():
     encoded = args.g729_input.read_bytes()
     if not 2 <= args.packets <= 6000 or len(encoded) < 20 * args.packets:
         parser.error('Check packet count against the packed speech file')
+    if args.pcma_input:
+        pcma_input = args.pcma_input.read_bytes()[:160 * args.packets]
+    else:
+        pcma_input = bytes((sample + sequence) & 255 for sequence in range(10000, 10000 + args.packets)
+                           for sample in range(160))
+    if len(pcma_input) != 160 * args.packets:
+        parser.error('PCMA input does not contain the requested packets')
     selected = args.library_dir.resolve(strict=True) if args.library_dir else None
     env = dict(os.environ)
     env.pop('LD_PRELOAD', None)
@@ -141,7 +150,7 @@ def main():
     with (args.output / 'daemon.log').open('wb') as log:
         proc = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
-            result = exercise(proc, encoded, args.packets)
+            result = exercise(proc, encoded, pcma_input, args.packets)
             maps = Path(f'/proc/{proc.pid}/maps').read_text().splitlines()
             paths = {Path(line.split()[-1]) for line in maps if '/libbcg729.so.' in line}
             library, = paths
@@ -149,7 +158,8 @@ def main():
                 raise RuntimeError(f'Unexpected loaded bcg729: {library}')
             result.update(library=str(library), library_sha256=sha256(library.read_bytes()).hexdigest(),
                           rtpengine_sha256=sha256(args.rtpengine.read_bytes()).hexdigest(),
-                          g729_input_sha256=sha256(encoded).hexdigest(), command=argv)
+                          g729_input_sha256=sha256(encoded[:20 * args.packets]).hexdigest(),
+                          pcma_input_sha256=sha256(pcma_input).hexdigest(), command=argv)
         finally:
             proc.terminate()
             proc.wait(timeout=10)

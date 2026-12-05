@@ -18,5 +18,6 @@
 | EXP-079 | `codex/v06-integration` | Estado SoA e microarquitetura | [Histórico de síntese persistente](../experiments/EXP-079-decoder-persistent-history.md). Trace e Annex A passaram. Throughput em execução |
 | EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
 | EXP-081 | `c6aee2b`, `d1b2a1c` | Resíduo AVX2 do pós-filtro | [Ablação e confirmação](../experiments/EXP-081-postfilter-residual-avx2.md). D economizou 2,85% de CPU no bidirecional do Xeon em dez pares. Capacidade sob pacing pendente |
+| EXP-086 | `codex/v061-exp086` | Controles Debian do RTPengine | [Protocolo](../experiments/EXP-086-rtpengine-debian-controls.md). Revisão, flags e ABI fixadas, medições pendentes |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

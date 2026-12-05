@@ -13,4 +13,8 @@ O EXP-080 observou diferença no G.729 de saída entre a biblioteca empacotada n
 
 O piloto roda em contêiner com somente loopback. A biblioteca de D conserva a interface do decoder por chamada. Para avaliar síntese LPC multicanal, o chamador precisa agrupar contextos independentes sem adiar a entrega. Isso requer uma campanha própria do RTPengine e verificação de que o caminho em lote foi executado.
 
-Os builds, a comparação RTP dos quatro braços e o teste de carga ainda precisam rodar.
+## Resultado do piloto
+
+No contêiner Debian com somente loopback, A, B, C, D e a repetição de A entregaram 200 pacotes PCMA e 200 G.729 por execução, com voz real e ptime de 20 ms. Todos os hashes por pacote coincidiram nas duas direções e os números de sequência e timestamps avançaram sem lacunas. A verificação de SONAME e dos sete símbolos públicos passou e o mapa do processo confirmou a biblioteca de cada braço. Assim, neste corpus, a divergência histórica do EXP-080 deixou de aparecer ao manter a revisão Debian comum.
+
+O [arquivo de evidência](evidence/exp-086-rtpengine-debian.zip) contém o manifesto de compilação, comandos e hashes, relatórios e logs por braço. A imagem local `luminor-transcoding-lab:rtpengine-v061` tem ID `sha256:fbf409c93b8877b2cb1d91a447c9b6be6052f3b0bb196a1dae25d1de07e6a6d4`. Os tempos de uma chamada caracterizam a execução do piloto. Carga simultânea, SRTP e execução do decoder em lote seguem pendentes.

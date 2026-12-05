@@ -10,5 +10,5 @@
 | P5 | Amortizar poda exata | EXP-073 rejeitado por CPU | Prova exata e ganho líquido frente ao encoder local |
 | P6 | Perfil completo do pós-filtro | Agregado medido | Estágios separados em corpus real |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Sem capacidade confirmada | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
-| P9 | RTPengine isolado | Loopback concluído | Mesma revisão Debian e flags em todos os braços, pacing e carga |
+| P9 | RTPengine isolado | Loopback concluído | A/B/C/D e rollback iguais com revisão Debian comum. Medir carga, SRTP e integração do decoder em lote |
 | — | Prefixos Phi densos com extração por lane | Rejeitada | Retomar apenas com outra hipótese de armazenamento e artefatos reproduzíveis |

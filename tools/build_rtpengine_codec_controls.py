@@ -13,7 +13,7 @@ from prepare import make_fixed_wrap
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.1.1-3+deb13u1"
 SOURCE_FILES = {
-    f"bcg729_{VERSION}.dsc": "31301d587807f39fe9f8bf175f6d37c6c5092ecba55232d14cecb74ddc2d688c",
+    f"bcg729_{VERSION}.dsc": "31301d587807f39fe9f8bf175f6d37c6c5092ecba55232d14ceb274ddc2d688c",
     f"bcg729_{VERSION}.debian.tar.xz": "4674343d5150b5b60db633c1a8ee54590f0a1714928f77e74ee641e004dd14b6",
     "bcg729_1.1.1.orig.tar.gz": "68599a850535d1b182932b3f86558ac8a76d4b899a548183b062956c5fdc916d",
 }

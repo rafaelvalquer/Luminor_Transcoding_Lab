@@ -120,11 +120,11 @@ typedef struct {
 } SynthesisSoa;
 
 static void pack_synthesis_inputs(SynthesisSoa *soa, const LumDecodeLane *lanes, const ActiveFrame *frames,
-    int subframe, int pack_history)
+    int subframe, int pack_history, unsigned count)
 {
     LUM_SCOPE(P_TRANSPOSE);
     const int offset = subframe * L_SUBFRAME;
-    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+    for (unsigned lane = 0; lane < count; ++lane) {
         const bcg729DecoderChannelContextStruct *context = lanes[lane].context;
         const word16_t *excitation = context->excitationVector + L_PAST_EXCITATION + offset;
         const word16_t *lp = frames[lane].lp + subframe * NB_LSP_COEFF;
@@ -163,11 +163,12 @@ static void run_synthesis_avx2(SynthesisSoa *soa)
 }
 #endif
 
-static void scatter_synthesis_outputs(const LumDecodeLane *lanes, const SynthesisSoa *soa, int subframe)
+static void scatter_synthesis_outputs(const LumDecodeLane *lanes, const SynthesisSoa *soa, int subframe,
+    unsigned count)
 {
     LUM_SCOPE(P_SOA_SCATTER);
     const int offset = subframe * L_SUBFRAME;
-    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+    for (unsigned lane = 0; lane < count; ++lane) {
         word16_t *output = lanes[lane].context->reconstructedSpeech + NB_LSP_COEFF + offset;
         for (int sample = 0; sample < L_SUBFRAME; ++sample) {
             output[sample] = soa->reconstructed[NB_LSP_COEFF + sample][lane];
@@ -176,13 +177,16 @@ static void scatter_synthesis_outputs(const LumDecodeLane *lanes, const Synthesi
 }
 
 static void synthesize_soa(const LumDecodeLane *lanes, const ActiveFrame *frames, int subframe,
-    LumDecodeHistory *history)
+    LumDecodeHistory *history, unsigned count)
 {
     /* This ablation packs and scatters each subframe. The existing decoder's
      * AoS history remains authoritative even when batches or lane order change. */
     SynthesisSoa soa;
+#ifdef LUM_DECODER_SYNTHESIS_PARTIAL
+    if (count < LUM_DECODE_BATCH_WIDTH) memset(&soa, 0, sizeof(soa));
+#endif
     const int reuse = history && history->valid;
-    pack_synthesis_inputs(&soa, lanes, frames, subframe, !reuse);
+    pack_synthesis_inputs(&soa, lanes, frames, subframe, !reuse, count);
     if (reuse) memcpy(soa.reconstructed, history->samples, sizeof(history->samples));
     {
         LUM_SCOPE(P_SYNTH);
@@ -192,7 +196,7 @@ static void synthesize_soa(const LumDecodeLane *lanes, const ActiveFrame *frames
         run_synthesis_avx2(&soa);
 #endif
     }
-    scatter_synthesis_outputs(lanes, &soa, subframe);
+    scatter_synthesis_outputs(lanes, &soa, subframe, count);
     if (history) {
         LUM_SCOPE(P_SOA_STATE);
         memcpy(history->samples, soa.reconstructed + L_SUBFRAME, sizeof(history->samples));
@@ -230,6 +234,15 @@ int lum_decode_batch_has_avx2(void)
 #endif
 }
 
+int lum_decode_batch_uses_simd(unsigned count)
+{
+#ifdef LUM_DECODER_SYNTHESIS_PARTIAL
+    return count >= 4 && count <= LUM_DECODE_BATCH_WIDTH && lum_decode_batch_has_avx2();
+#else
+    return count == LUM_DECODE_BATCH_WIDTH && lum_decode_batch_has_avx2();
+#endif
+}
+
 int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, LumDecodeHistory *history)
 {
     assert(count <= LUM_DECODE_BATCH_WIDTH);
@@ -237,9 +250,9 @@ int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, L
     ActiveFrame frames[LUM_DECODE_BATCH_WIDTH];
     int cache_hit = 0;
 #ifdef LUM_DECODER_HAS_AVX2_KERNEL
-    const int use_soa = count == LUM_DECODE_BATCH_WIDTH && lum_decode_batch_has_avx2();
+    const int use_soa = lum_decode_batch_uses_simd(count);
     _Static_assert(NB_LSP_COEFF == 10, "cached history stores ten LPC samples");
-    if (history && use_soa) {
+    if (history && use_soa && count == LUM_DECODE_BATCH_WIDTH) {
         cache_hit = history->valid;
         for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
             cache_hit &= history->contexts[lane] == lanes[lane].context;
@@ -268,7 +281,11 @@ int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, L
         }
 #ifdef LUM_DECODER_HAS_AVX2_KERNEL
         if (use_soa) {
-            synthesize_soa(lanes, frames, subframe, history);
+#ifdef LUM_DECODER_SYNTHESIS_PARTIAL
+            synthesize_soa(lanes, frames, subframe, count == LUM_DECODE_BATCH_WIDTH ? history : NULL, count);
+#else
+            synthesize_soa(lanes, frames, subframe, history, LUM_DECODE_BATCH_WIDTH);
+#endif
         } else
 #endif
         {

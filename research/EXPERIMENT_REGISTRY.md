@@ -19,5 +19,6 @@
 | EXP-080 | `codex/v06-integration` | Integração de RTP | [ABI e loopback de RTPengine](../experiments/EXP-080-rtpengine-loopback-abi.md). Transporte e rollback conferidos, divergência de bitstream em investigação |
 | EXP-081 | `c6aee2b` | Resíduo AVX2 do pós-filtro | [Triagem exata](../experiments/EXP-081-postfilter-residual-avx2.md). Economia de CPU em decode no Xeon, bidirecional inconclusivo. Ablações e confirmação pendentes |
 | EXP-089 | `codex/v061-p3-occupancy` | Ocupação do decoder com pacing | [Protocolo](../experiments/EXP-089-paced-decoder-occupancy.md). Lotes alinhados e escalonados, SIMD e fallback |
+| EXP-090 | `codex/v061-exp090` | Síntese AVX2 para lotes parciais | [Hipótese](../experiments/EXP-090-partial-decoder-synthesis.md). Preenchimento zero em quatro a sete lanes e gate do estado |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

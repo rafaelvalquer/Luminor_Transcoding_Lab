@@ -29,7 +29,7 @@ FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES, *APPROXIMATE_
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
                           "decoder-batch-avx2-persistent")
-POSTFILTER_FAMILIES = ("postfilter-residual-avx2", "postfilter-residual-avx2-pairs")
+POSTFILTER_FAMILIES = ("postfilter-residual-avx2", "postfilter-residual-avx2-pairs", "postfilter-residual-avx2-partial")
 UBSAN_FAMILIES = (*FIXED_WRAP_FAMILIES, *PITCH_PARALLEL_FAMILIES, *POSTFILTER_FAMILIES)
 FAMILIES = {
     "baseline": ("baseline",),
@@ -213,10 +213,11 @@ class MatrixRun:
                 if states != ref_states:
                     raise RuntimeError(f"{kind}/{mode} failed decoder state comparison")
                 state_args[0].unlink()
-            if kind.startswith(("decoder-batch-", "postfilter-residual-avx2-pairs-")):
+            if kind.startswith(("decoder-batch-", "postfilter-residual-avx2-pairs-", "postfilter-residual-avx2-partial-")):
                 output = trace_log.read_text(encoding="utf-8")
                 for key, label in (("decoder_full_batches", "full decoder batches"),
                                    ("decoder_avx2_batches", "decoder AVX2 batches"),
+                                   ("decoder_partial_avx2_batches", "decoder partial AVX2 batches"),
                                    ("decoder_states_checked", "decoder states checked")):
                     count = re.search(rf"{label}: (\d+)", output)
                     result[key] = int(count[1]) if count else 0
@@ -224,8 +225,11 @@ class MatrixRun:
                     raise RuntimeError(f"{kind}/{mode} did not exercise a full decoder batch")
                 if result["decoder_states_checked"] != sum(result["trace_frames"].values()):
                     raise RuntimeError(f"{kind}/{mode} did not compare decoder state for every frame")
-                if kind.startswith(("decoder-batch-avx2-", "postfilter-residual-avx2-pairs-")):
+                if not kind.startswith("decoder-batch-scalar-"):
                     result["decoder_simd_executed"] = result["decoder_avx2_batches"] > 0
+                if (kind.startswith("postfilter-residual-avx2-partial-") and self.manifest["runtime_avx2"]
+                        and not result["decoder_partial_avx2_batches"]):
+                    raise RuntimeError(f"{kind}/{mode} did not exercise partial AVX2 batches")
                 if kind.startswith("decoder-batch-avx2-persistent-"):
                     hits = re.search(r"decoder cached history hits: (\d+)", output)
                     result["decoder_cached_history_hits"] = int(hits[1]) if hits else 0

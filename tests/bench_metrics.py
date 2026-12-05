@@ -59,6 +59,22 @@ def check_paced_checksum(baseline, candidate):
     print('PASS paced checksum across single-channel and paired traversal')
 
 
+def check_worker_phases(binary):
+    options = dict(calls=82, workers=4, direction='both', mode='realtime', ptime=30,
+                   traffic='staggered', audio='synthetic', checksum=1, warmup=1)
+    synchronous = run(binary, **options)
+    distributed = run(binary, spread_worker_phases=1, **options)
+    # From 1,000 to 2,000 ms these channel phases admit 33 or 34 packets.
+    expected = sum(2 * (math.ceil((2000 - phase) / 30) - math.ceil((1000 - phase) / 30))
+                   for count in (21, 21, 20, 20) for phase in range(count))
+    assert synchronous['expected_packets'] == distributed['expected_packets'] == expected
+    assert synchronous['packets'] == distributed['packets'] == expected
+    assert synchronous['checksum'] == distributed['checksum']
+    assert [worker['worker_phase_offset_us'] for worker in synchronous['workers']] == [0] * 4
+    assert [worker['worker_phase_offset_us'] for worker in distributed['workers']] == [0, 250, 500, 750]
+    print('PASS staggered worker phases preserve packet counts and checksum')
+
+
 def main(binary):
     for ptime in (10, 20, 30, 40):
         scheduler = run(binary, pipeline='scheduler', ptime=ptime, telemetry=1)
@@ -97,9 +113,11 @@ def main(binary):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]).resolve())
+    baseline = Path(sys.argv[1]).resolve()
+    main(baseline)
+    check_worker_phases(baseline)
     if len(sys.argv) > 2:
         check_decoder_occupancy(Path(sys.argv[2]).resolve())
-        check_paced_checksum(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        check_paced_checksum(baseline, Path(sys.argv[2]).resolve())
     if len(sys.argv) > 3:
         check_decoder_occupancy(Path(sys.argv[3]).resolve(), partial=True)

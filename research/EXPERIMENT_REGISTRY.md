@@ -31,5 +31,6 @@
 | EXP-092 | `c665bde` | Matemática e encoder | [Limite por passagem](../experiments/EXP-092-whole-pass-bound.md). Exatidão conferida e descarte previsto abaixo de 0,34% em voz real |
 | EXP-093 | `7c4bf45` | Compiladores e Xeon | Matriz GCC com avaliação EN e treino PT separados, em execução |
 | EXP-094 | `codex/v061-exp094` | Síntese de curto prazo em lotes parciais | [Protótipo e contrastes](../experiments/EXP-094-partial-postfilter-synthesis.md). Validação executada pendente |
+| EXP-095 | `codex/v061-exp095` | Escalonamento multicore | [Fases dos workers](../experiments/EXP-095-worker-phase-offsets.md). Distribuição submilissegundo, contraste pendente |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

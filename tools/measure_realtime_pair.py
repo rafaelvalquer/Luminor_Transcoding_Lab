@@ -27,6 +27,8 @@ def main():
     parser.add_argument('--screen-seconds', type=int, default=5)
     parser.add_argument('--warmup', type=int, default=1)
     parser.add_argument('--law', choices=('pcma', 'pcmu'), default='pcma')
+    parser.add_argument('--worker-phase', choices=('sync', 'spread', 'compare'), default='sync',
+                        help='spread phases in both arms, or only the candidate when comparing schedules')
     parser.add_argument('--confirm-seconds', type=int, default=30)
     parser.add_argument('--confirm-repetitions', type=int, default=3)
     args = parser.parse_args()
@@ -40,6 +42,7 @@ def main():
     if args.cpus and args.affinity == 'none':
         parser.error('Explicit CPUs require pinned affinity')
     engines = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
+    spread = {'baseline': args.worker_phase == 'spread', 'candidate': args.worker_phase != 'sync'}
     args.output.mkdir(parents=True, exist_ok=args.resume)
     corpus = None
     cpu_ids = None
@@ -53,6 +56,8 @@ def main():
                    '--seconds', str(seconds), '--warmup', str(args.warmup), '--seed', '174']
         if args.cpus:
             command += ['--cpus', args.cpus]
+        if spread[name]:
+            command += ['--spread-worker-phases', '1']
         log = args.output / f'{stage}-{calls}-{rep}-{name}.jsonl'
         if args.resume and log.is_file():
             output = log.read_text(encoding='utf-8')
@@ -78,6 +83,10 @@ def main():
         placement = tuple(worker['cpu_id'] for worker in workers)
         if len(workers) != args.workers:
             raise RuntimeError(f'Unexpected worker count in {log}')
+        offsets = [worker.get('worker_phase_offset_us', 0) for worker in workers]
+        expected_offsets = [1000 * index // args.workers if spread[name] else 0 for index in range(args.workers)]
+        if offsets != expected_offsets:
+            raise RuntimeError(f'Unexpected worker phase offsets in {log}')
         if args.affinity != 'none':
             if not all(worker['pinned'] for worker in workers) or None in placement or len(set(placement)) != args.workers:
                 raise RuntimeError(f'Expected distinct pinned workers in {log}')
@@ -122,6 +131,10 @@ def main():
                 'confirmation_repetitions': args.confirm_repetitions, 'workers': args.workers,
                 'warmup_seconds': args.warmup, 'law': args.law,
                 'affinity': args.affinity, 'requested_cpus': args.cpus, 'offered_calls': loads}
+    if args.worker_phase != 'sync':
+        manifest['worker_phase'] = args.worker_phase
+    if args.worker_phase == 'compare' and len(set(manifest['engines'].values())) != 1:
+        parser.error('A phase comparison requires the same executable in both arms')
     manifest_path = args.output / 'manifest.json'
     if args.resume:
         if not manifest_path.is_file() or json.loads(manifest_path.read_text(encoding='utf-8')) != manifest:

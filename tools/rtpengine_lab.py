@@ -4,9 +4,11 @@ import argparse
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from hashlib import sha256
+from heapq import heappop, heappush
 import json
 import os
 from pathlib import Path
+from random import Random
 from selectors import EVENT_READ, DefaultSelector
 import socket
 import struct
@@ -19,7 +21,9 @@ LOOPBACK = '127.0.0.1'
 CONTROL = (LOOPBACK, 22222)
 RTP = struct.Struct('!BBHII')
 MEDIA = {'pcma': (8, 160), 'g729': (18, 20)}
+SOURCE = {'pcma': 'g729', 'g729': 'pcma'}
 PACKET_INTERVAL_NS = 20_000_000
+DEFAULT_PACING = {'stagger_ns': PACKET_INTERVAL_NS, 'jitter_ns': 0, 'jitter_seed': 174}
 
 
 def command(control, payload):
@@ -138,7 +142,7 @@ class MediaCall:
     packets: int
     index: int
     generation: int
-    last_received: dict = field(default_factory=dict)
+    next_header: dict = field(default_factory=dict)
     next_index: int = 0
 
     @property
@@ -159,38 +163,87 @@ def make_call(stack, control, index, generation, packets):
     return MediaCall(dialogue, endpoints, packets, index, generation)
 
 
-def send_pair(call, corpus, ordinal):
+def send_pair(call, corpus, ordinal, traces):
     media_index = call.next_index
     for lane, (name, (payload_type, size)) in enumerate(MEDIA.items()):
         start = (call.index * call.packets + ordinal) * size
         payload = corpus[name][start:start + size]
         ssrc = 441 + 4 * call.index + 2 * call.generation + lane
-        packet = RTP.pack(0x80, payload_type, 10000 + media_index, 48000 + media_index * 160, ssrc) + payload
+        sequence = (10000 + media_index) & 0xffff
+        timestamp = (48000 + media_index * 160) & 0xffffffff
+        packet = RTP.pack(0x80, payload_type, sequence, timestamp, ssrc) + payload
+        if traces is not None:
+            traces[SOURCE[name]][ordinal] = time.monotonic_ns()
         call.endpoints[name].send(packet)
     call.next_index += 1
 
 
-def receive_ready(socket_, call, name, received):
+@dataclass
+class PhaseStream:
+    hashes: list
+    anchor: tuple | None
+    arrivals: list | None
+    unique: int = 0
+    duplicates: int = 0
+    reordered: int = 0
+    unexpected: int = 0
+    highest: int = -1
+
+    def counts(self):
+        return {'received': self.unique, 'missing': len(self.hashes) - self.unique,
+                'duplicates': self.duplicates, 'reordered': self.reordered, 'unexpected': self.unexpected}
+
+
+def receive_ready(socket_, name, stream):
     payload_type, size = MEDIA[name]
     while True:
         try:
             packet = socket_.recv(4096)
         except BlockingIOError:
             return
-        data, sequence, timestamp = rtp_payload(packet, payload_type, size)
-        if len(received) >= call.packets:
-            raise RuntimeError(f'{call.name}/{name}: RTP packet beyond the expected phase')
-        if name in call.last_received:
-            prev_sequence, prev_timestamp = call.last_received[name]
-            if (sequence - prev_sequence) & 0xffff != 1 or (timestamp - prev_timestamp) & 0xffffffff != 160:
-                raise RuntimeError(f'{call.name}/{name}: RTP discontinuity at ordinal {len(received)}')
-        call.last_received[name] = (sequence, timestamp)
-        received.append(sha256(data).hexdigest())
+        arrival = time.monotonic_ns() if stream.arrivals is not None else None
+        try:
+            data, sequence, timestamp = rtp_payload(packet, payload_type, size)
+        except (RuntimeError, struct.error):
+            stream.unexpected += 1
+            continue
+        # The daemon can select the initial RTP header. Continuing streams
+        # already have an anchor derived from the preceding phase.
+        if stream.anchor is None:
+            stream.anchor = sequence, timestamp
+        base_sequence, base_timestamp = stream.anchor
+        ordinal = (sequence - base_sequence) & 0xffff
+        if ordinal >= len(stream.hashes) or (timestamp - base_timestamp) & 0xffffffff != ordinal * 160:
+            stream.unexpected += 1
+            continue
+        if stream.hashes[ordinal] is not None:
+            stream.duplicates += 1
+            continue
+        if ordinal < stream.highest:
+            stream.reordered += 1
+        stream.highest = max(stream.highest, ordinal)
+        stream.hashes[ordinal] = sha256(data).hexdigest()
+        stream.unique += 1
+        if stream.arrivals is not None:
+            stream.arrivals[ordinal] = arrival
 
 
-def pace_phase(process, calls, corpus, packets):
-    received = {call.name: {name: [] for name in MEDIA} for call in calls}
-    n = len(calls)
+def pace_phase(process, calls, corpus, packets, pacing, record_timestamps):
+    streams = {call.name: {name: PhaseStream([None] * packets, call.next_header.get(name),
+                                            [None] * packets if record_timestamps else None)
+                           for name in MEDIA} for call in calls}
+    sends = ({call.name: {name: [None] * packets for name in MEDIA} for call in calls}
+             if record_timestamps else {})
+    rng = Random(pacing['jitter_seed'])
+    stagger = pacing['stagger_ns']
+    jitter = pacing['jitter_ns']
+
+    def due_offset(index, ordinal):
+        delay = rng.randrange(jitter + 1) if jitter else 0
+        return ordinal * PACKET_INTERVAL_NS + index * stagger // len(calls) + delay
+
+    pending = [(due_offset(call.index, 0), call.index, 0) for call in calls]
+    pending.sort()
     sent = 0
     send_lateness_ns = 0
     with DefaultSelector() as selector:
@@ -199,27 +252,30 @@ def pace_phase(process, calls, corpus, packets):
                 selector.register(endpoint, EVENT_READ, (call, name))
         cpu_before = cpu_ticks(process.pid)
         started = time.monotonic_ns()
-        timeout = started + packets * PACKET_INTERVAL_NS + 1_000_000_000
+        timeout = started + packets * PACKET_INTERVAL_NS + stagger + jitter + 1_000_000_000
         quiet_until = None
         while True:
             now = time.monotonic_ns()
             if quiet_until is not None and now >= quiet_until:
                 break
             if quiet_until is None and now >= timeout:
-                counts = {call: {name: len(rows) for name, rows in streams.items()} for call, streams in received.items()}
-                raise RuntimeError(f'Incomplete RTP phase: sent {sent} pairs; received {counts}')
-            if sent < n * packets:
-                ordinal, index = divmod(sent, n)
-                due = started + ordinal * PACKET_INTERVAL_NS + index * PACKET_INTERVAL_NS // n
+                finished = now
+                cpu_elapsed = (cpu_ticks(process.pid) - cpu_before) / os.sysconf('SC_CLK_TCK')
+                break
+            if pending:
+                offset, index, ordinal = pending[0]
+                due = started + offset
                 if now >= due:
-                    send_pair(calls[index], corpus, ordinal)
+                    heappop(pending)
+                    send_pair(calls[index], corpus, ordinal, sends.get(calls[index].name))
                     send_lateness_ns = max(send_lateness_ns, now - due)
                     sent += 1
-            if sent < n * packets:
-                ordinal, index = divmod(sent, n)
-                wake = started + ordinal * PACKET_INTERVAL_NS + index * PACKET_INTERVAL_NS // n
+                    if ordinal + 1 < packets:
+                        heappush(pending, (due_offset(index, ordinal + 1), index, ordinal + 1))
+            if pending:
+                wake = started + pending[0][0]
             else:
-                if quiet_until is None and all(len(rows) == packets for streams in received.values() for rows in streams.values()):
+                if quiet_until is None and all(stream.unique == packets for lanes in streams.values() for stream in lanes.values()):
                     finished = now
                     cpu_elapsed = (cpu_ticks(process.pid) - cpu_before) / os.sysconf('SC_CLK_TCK')
                     quiet_until = now + 2 * PACKET_INTERVAL_NS
@@ -227,38 +283,64 @@ def pace_phase(process, calls, corpus, packets):
             seconds = max(0, min(wake, quiet_until or timeout) - time.monotonic_ns()) / 1_000_000_000
             for event, _ in selector.select(seconds):
                 call, name = event.data
-                receive_ready(event.fileobj, call, name, received[call.name][name])
-    return {'wall_s': (finished - started) / 1_000_000_000, 'cpu_s': cpu_elapsed,
-            'max_send_lateness_ms': send_lateness_ns / 1_000_000,
-            'packet_sha256': received}
+                receive_ready(event.fileobj, name, streams[call.name][name])
+    for call in calls:
+        for name, stream in streams[call.name].items():
+            if stream.anchor is not None:
+                sequence, timestamp = stream.anchor
+                call.next_header[name] = ((sequence + packets) & 0xffff, (timestamp + packets * 160) & 0xffffffff)
+    counts = {call: {name: stream.counts() for name, stream in lanes.items()} for call, lanes in streams.items()}
+    phase = {'wall_s': (finished - started) / 1_000_000_000, 'cpu_s': cpu_elapsed,
+             'max_send_lateness_ms': send_lateness_ns / 1_000_000, 'sent_pairs': sent, 'rtp_counts': counts,
+             'rtp_exact': sent == len(calls) * packets and all(
+                 row[key] == 0 for lanes in counts.values() for row in lanes.values()
+                 for key in ('missing', 'duplicates', 'reordered', 'unexpected')),
+             'packet_sha256': {call: {name: stream.hashes for name, stream in lanes.items()}
+                               for call, lanes in streams.items()}}
+    if record_timestamps:
+        phase['timing_ns'] = {call: {name: stream_timing(started, sends[call][name], stream.arrivals,
+                                                        phase['rtp_exact'])
+                                     for name, stream in lanes.items()} for call, lanes in streams.items()}
+    return phase
 
 
-def exercise_multicall(process, encoded, pcma_input, packets, number):
+def stream_timing(started, sends, arrivals, complete):
+    # Offsets on incomplete phases may use a shifted receive anchor.
+    return {'send_offset': [sent - started if sent is not None else None for sent in sends],
+            'receive_offset': [arrival - started if arrival is not None else None for arrival in arrivals],
+            'latency': [arrival - sent for sent, arrival in zip(sends, arrivals, strict=True)] if complete else None}
+
+
+def exercise_multicall(process, encoded, pcma_input, packets, number, pacing=DEFAULT_PACING, record_timestamps=False):
     corpus = {'pcma': pcma_input, 'g729': encoded}
     with ExitStack() as stack:
         control = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         connect_control(control, process)
         calls = [make_call(stack, control, i, 0, packets) for i in range(number)]
-        before = pace_phase(process, calls, corpus, packets)
+        before = pace_phase(process, calls, corpus, packets, pacing, record_timestamps)
         original = calls[0]
         delete_dialogue(control, original.dialogue)
         # Keep the old ports bound until the replacement has bound distinct endpoints.
         calls[0] = make_call(stack, control, original.index, 1, packets)
         for endpoint in original.endpoints.values():
             endpoint.close()
-        after = pace_phase(process, calls, corpus, packets)
+        after = pace_phase(process, calls, corpus, packets, pacing, record_timestamps)
         for call in calls:
             delete_dialogue(control, call.dialogue)
-        if before['packet_sha256'][original.name] != after['packet_sha256'][original.name]:
-            raise RuntimeError(f'{original.name}: recreated call produced different payloads')
+        reset_exact = (before['rtp_exact'] and after['rtp_exact']
+                       and before['packet_sha256'][original.name] == after['packet_sha256'][original.name])
     return {'calls': number, 'packets_per_call_direction_phase': packets, 'recreated_call': original.name,
-            'phases': {'before': before, 'after': after}}
+            'pacing': pacing, 'recreation_exact': reset_exact, 'phases': {'before': before, 'after': after}}
 
 
 def compare_multicall(result, reference):
     for key in ('calls', 'packets_per_call_direction_phase', 'recreated_call', 'pcma_input_sha256', 'g729_input_sha256'):
         if result[key] != reference.get(key):
             raise RuntimeError(f'Reference differs in {key}')
+    if result.get('pacing', DEFAULT_PACING) != reference.get('pacing', DEFAULT_PACING):
+        raise RuntimeError('Reference differs in pacing')
+    if not result.get('recreation_exact', True) or not reference.get('recreation_exact', True):
+        raise RuntimeError('Reference comparison requires two complete RTP phases with exact recreation')
     for phase, output in result['phases'].items():
         expected = reference['phases'][phase]['packet_sha256']
         if output['packet_sha256'].keys() != expected.keys():
@@ -281,22 +363,33 @@ def main():
     parser.add_argument('--g729-input', type=Path, required=True, help='trusted packed active speech, 20 bytes per packet')
     parser.add_argument('--pcma-input', type=Path, help='raw 8 kHz A-law, 160 bytes per packet')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--packets', type=int, default=100)
+    parser.add_argument('--packets', type=int, default=100,
+                        help='packets per call, direction and phase (up to 30000 with multicall pacing)')
     parser.add_argument('--calls', type=int, default=1,
                         help='1 for the original pilot, or 2–16 paced calls with one delete/recreate')
     parser.add_argument('--reference-report', type=Path,
                         help='compare multicall payload hashes by phase, call, direction and ordinal')
+    parser.add_argument('--record-timestamps', action='store_true',
+                        help='record per-ordinal monotonic send/receive offsets and loopback latency')
+    parser.add_argument('--stagger-ms', type=int, default=20, help='multicall stagger window, 0–20 ms')
+    parser.add_argument('--jitter-ms', type=int, default=0, help='add a seeded 0–N ms delay, N in 0–19')
+    parser.add_argument('--jitter-seed', type=int, default=174, help='seed for the multicall scheduling delay')
     args = parser.parse_args()
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         parser.error('Run the pilot in an isolated container with only loopback, such as Docker --network none')
     if not 1 <= args.calls <= 16:
         parser.error('Call count must be between 1 and 16')
-    if args.reference_report and args.calls == 1:
-        parser.error('--reference-report requires multicall pacing')
+    if not 0 <= args.stagger_ms <= 20 or not 0 <= args.jitter_ms <= 19:
+        parser.error('Stagger must be 0–20 ms and jitter must be 0–19 ms')
+    pacing = {'stagger_ns': args.stagger_ms * 1_000_000, 'jitter_ns': args.jitter_ms * 1_000_000,
+              'jitter_seed': args.jitter_seed if args.jitter_ms else DEFAULT_PACING['jitter_seed']}
+    if args.calls == 1 and (args.reference_report or args.record_timestamps or pacing != DEFAULT_PACING):
+        parser.error('Reference, timing, stagger and jitter options require multicall pacing')
     reference = args.reference_report.read_bytes() if args.reference_report else None
     total = args.calls * args.packets
     encoded = args.g729_input.read_bytes()
-    if not 2 <= args.packets <= 6000 or len(encoded) < 20 * total:
+    packet_limit = 6000 if args.calls == 1 else 30000
+    if not 2 <= args.packets <= packet_limit or len(encoded) < 20 * total:
         parser.error('Check packet count per call against the packed speech file')
     encoded = encoded[:20 * total]
     if args.pcma_input:
@@ -322,7 +415,8 @@ def main():
             if args.calls == 1:
                 result = exercise(proc, encoded, pcma_input, args.packets)
             else:
-                result = exercise_multicall(proc, encoded, pcma_input, args.packets, args.calls)
+                result = exercise_multicall(proc, encoded, pcma_input, args.packets, args.calls,
+                                            pacing, args.record_timestamps)
             maps = Path(f'/proc/{proc.pid}/maps').read_text().splitlines()
             paths = {Path(line.split()[-1]) for line in maps if '/libbcg729.so.' in line}
             library, = paths
@@ -336,6 +430,7 @@ def main():
             proc.terminate()
             proc.wait(timeout=10)
     report = args.output / 'report.json'
+    failure = None
     if reference is not None:
         result['reference_report_sha256'] = sha256(reference).hexdigest()
         try:
@@ -343,10 +438,15 @@ def main():
         except RuntimeError as exc:
             result['reference_exact'] = False
             result['reference_error'] = str(exc)
-            report.write_text(json.dumps(result, indent=2), encoding='utf-8')
-            raise
-        result['reference_exact'] = True
-    report.write_text(json.dumps(result, indent=2), encoding='utf-8')
+            failure = exc
+        else:
+            result['reference_exact'] = True
+    elif args.calls > 1 and not result['recreation_exact']:
+        failure = RuntimeError(f'Incomplete RTP phases or payload mismatch after recreation; see {report}')
+    with report.open('w', encoding='utf-8') as output:
+        json.dump(result, output, indent=2)
+    if failure is not None:
+        raise failure
 
 
 if __name__ == '__main__':

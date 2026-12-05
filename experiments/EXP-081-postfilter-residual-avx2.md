@@ -54,6 +54,14 @@ Cada linha usa cinco pares de 5 s após 2 s de aquecimento, com voz LibriSpeech 
 | Ryzen Windows, GCC O3 | Bidirecional | 7,020 | 6,993 | 6,847 | 6,817 | 1,92% | 0,31% | 2,94% |
 | Ryzen Windows, GCC Native+LTO | Decode | 2,312 | 2,296 | 2,266 | 2,044 | 1,28% | 9,59% | 11,79% |
 | Ryzen Windows, GCC Native+LTO | Bidirecional | 6,425 | 6,531 | 6,446 | 6,474 | 1,29% | 0,75% | −1,02% |
+| Ryzen Debian em Docker, GCC LTO | Decode | 2,583 | 2,605 | 2,440 | 2,239 | 6,34% | 9,00% | 12,59% |
+| Ryzen Debian em Docker, GCC LTO | Bidirecional | 7,373 | 7,382 | 7,129 | 7,177 | 2,54% | −0,67% | 2,45% |
+| Ryzen Debian em Docker, Clang O3 | Decode | 2,512 | 2,473 | 2,380 | 2,090 | 4,20% | 11,53% | 16,80% |
+| Ryzen Debian em Docker, Clang O3 | Bidirecional | 7,238 | 7,204 | 7,305 | 7,096 | −0,37% | 2,31% | 1,96% |
+| Ryzen Debian em Docker, Clang LTO | Decode | 2,575 | 2,597 | 2,472 | 2,215 | 4,77% | 11,43% | 14,25% |
+| Ryzen Debian em Docker, Clang LTO | Bidirecional | 7,098 | 6,961 | 6,987 | 6,920 | 0,12% | 2,30% | 2,70% |
+
+O Clang O3 em Docker com UBSan fatal conferiu B, C e D em 21.504 quadros e 41.438.208 bytes de estado por variante, com as opções de sanitização presentes nas linhas de compilação. Os ensaios de desempenho do Docker rodaram em builds sem sanitização. Os manifestos registram os hashes de fontes e binários de cada série. [Evidências Docker](evidence/exp-081-ryzen-linux.zip)
 
 O microkernel isolado usou 14.418 subquadros do decode LibriSpeech, com SHA-256 do fixture `1a7c31251d1bc1eefed46c4f30811e2fd171ec73fcfd1b21d8a6176a5c3e8726`. Em dez pares alternados na CPU 0 do Ryzen, o custo mediano do resíduo caiu de 48,68 para 21,17 ns por subquadro. A economia pareada foi de 56,52% [55,56%, 58,70%] e os checksums coincidiram em todas as repetições. Essa métrica inclui o custo da chamada ao kernel e a leitura do fixture.
 

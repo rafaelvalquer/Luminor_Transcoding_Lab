@@ -12,3 +12,5 @@
 - **EXP-084 reprovado para promoção.** Os braços N=2, N=3 e N=4 passaram na interoperabilidade e falharam na margem ViSQOL para fala limpa em inglês e português. As três larguras ficam como referências experimentais. [Relatório](../experiments/EXP-084-fixed-g1-rcm-width.md)
 - **EXP-091 experimental.** Reusar a síntese em pares no pós-filtro para oito chamadas, com o histórico no contexto canônico e um limite conservador para a acumulação em `int32_t`. O custo líquido do pipeline caiu na triagem Ryzen frente ao controle em pares. Comparar diretamente com B1 e validar prazos antes de promoção. [Relatório](../experiments/EXP-091-batched-postfilter-synthesis.md)
 - **EXP-092 encerrado para o piso baseado em h[0].** O limiar por passagem inteira previu descarte em 0,0069% das passagens elegíveis em EN e 0,3343% em PT. [Relatório](../experiments/EXP-092-whole-pass-bound.md)
+
+- **EXP-099 separa PGO e ISA.** O PGO portátil liderou o decode entre os quatro controles testados. O efeito bidirecional frente a LTO portátil ficou inconclusivo. [Relatório](../experiments/EXP-099-portable-pgo.md)

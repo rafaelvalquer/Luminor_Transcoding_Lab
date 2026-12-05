@@ -163,6 +163,12 @@ def main():
                                       process.stderr, re.MULTILINE)
                 if certified:
                     matches[engine]['pulse_gram'] = {'offered': int(certified[1]), 'certified': int(certified[2])}
+                passes = re.search(r'^pulse_passes_offered=(\d+) pulse_passes_eligible=(\d+) '
+                                   r'pulse_passes_would_skip=(\d+) pulse_passes_failed_audit=(\d+) '
+                                   r'pulse_passes_eligible_nonwinners=(\d+)$', process.stderr, re.MULTILINE)
+                if passes:
+                    fields = ('offered', 'eligible', 'would_skip', 'failed_audit', 'eligible_nonwinners')
+                    matches[engine]['pulse_passes'] = dict(zip(fields, map(int, passes.groups())))
                 if baseline is None:
                     baseline = actual
             report['cases'].append({

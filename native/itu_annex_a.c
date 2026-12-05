@@ -15,6 +15,10 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned);
 #include <inttypes.h>
 void lum_fixed_pulse_gram_counts(uint64_t *offered, uint64_t *certified);
 #endif
+#ifdef LUM_PULSE_PASS_COUNTER
+#include <inttypes.h>
+#include "pulse_pass_observation.h"
+#endif
 
 enum { FRAME_SAMPLES = 80, PCM_BYTES = 160, PAYLOAD_BYTES = 10 };
 
@@ -135,7 +139,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const int encoding = strcmp(argv[1], "encode") == 0;
-    const int ok = encoding ? encode(input, output) : decode(input, output);
+    int ok = encoding ? encode(input, output) : decode(input, output);
 #ifdef LUM_PULSE_BOUNDS_COUNTER
     if (ok && encoding) {
         uint64_t offered, pruned;
@@ -149,6 +153,17 @@ int main(int argc, char **argv) {
         lum_fixed_pulse_gram_counts(&offered, &certified);
         fprintf(stderr, "pulse_subframes_offered=%" PRIu64 " pulse_subframes_certified=%" PRIu64 "\n",
                 offered, certified);
+    }
+#endif
+#ifdef LUM_PULSE_PASS_COUNTER
+    if (ok && encoding) {
+        const LumPulsePassCounts counts = lum_fixed_pulse_pass_counts();
+        fprintf(stderr, "pulse_passes_offered=%" PRIu64 " pulse_passes_eligible=%" PRIu64
+                " pulse_passes_would_skip=%" PRIu64 " pulse_passes_failed_audit=%" PRIu64
+                " pulse_passes_eligible_nonwinners=%" PRIu64 "\n",
+                counts.offered, counts.eligible, counts.would_skip, counts.failed_audit,
+                counts.eligible_nonwinners);
+        ok = counts.failed_audit == 0;
     }
 #endif
     const int output_status = fclose(output);

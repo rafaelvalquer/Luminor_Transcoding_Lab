@@ -455,8 +455,15 @@ def make_fixed_wrap(base, tree):
     source = '''#ifdef LUM_PULSE_PAIRS
 #include "pulse_pairs_avx2.h"
 #endif
-#ifdef LUM_PULSE_GRAM_POSITIVE
+#if defined(LUM_PULSE_GRAM_POSITIVE) || defined(LUM_PULSE_PASS_COUNTER)
 #include "pulse_gram_positive.h"
+#endif
+#ifdef LUM_PULSE_PASS_COUNTER
+#include "pulse_pass_observation.h"
+static _Thread_local LumPulsePassCounts pulse_pass_counts;
+LumPulsePassCounts lum_fixed_pulse_pass_counts(void) {
+    return pulse_pass_counts;
+}
 #endif
 #ifdef LUM_PULSE_GRAM_COUNTER
 static _Thread_local uint64_t pulse_subframes_offered, pulse_subframes_certified;
@@ -546,6 +553,25 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 #endif''')
     peak_search = '\t\ttrack_peaks[track-2] = lum_pulse_top_two(correlationSignal, track);'
     source = replace(source, peak_search, peak_search + '''
+#ifdef LUM_PULSE_PASS_COUNTER
+\tint32_t pass_maxima[3] = {0};
+\tint32_t energy_floor = 0;
+\tif (use_pulse_pairs && lum_pulse_gram_tracks_ready(track_peaks) &&
+\t    lum_pulse_pass_maxima(correlationSignal, pass_maxima)) {
+\t\tuint64_t total = 0;
+\t\tfor (int k = 0; k < L_SUBFRAME; ++k) {
+\t\t\tconst int32_t sample = impulseResponse[k];
+\t\t\ttotal += (uint32_t)(sample * sample);
+\t\t}
+\t\tconst uint64_t diagonal = total >> 1;
+\t\tconst uint64_t scale_argument = 2 * diagonal + UINT64_C(0x3333333);
+\t\tif (diagonal <= UINT64_C(0x6666666))
+\t\t\tenergy_floor = lum_pulse_gram_energy_floor(total, impulseResponse[0], 0);
+\t\telse if (scale_argument <= INT32_MAX)
+\t\t\tenergy_floor = lum_pulse_gram_energy_floor(total, impulseResponse[0],
+\t\t\t                                          3 - countLeadingZeros((word32_t)scale_argument));
+\t}
+#endif
 #ifdef LUM_PULSE_GRAM_POSITIVE
 \tpositive_energies = positive_energies && lum_pulse_gram_tracks_ready(track_peaks);
 #ifdef LUM_PULSE_GRAM_COUNTER
@@ -555,6 +581,27 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 \t}
 #endif
 #endif''')
+    pair_search = '\t\t\tenergyM2M3Max = m3TrackEnergy;'
+    source = replace(source, pair_search, pair_search + '''
+#ifdef LUM_PULSE_PASS_COUNTER
+\t\t\tconst int observed = use_pulse_pairs && (m3Base != 3 || mIndex != 0);
+\t\t\tconst int eligible = observed && energy_floor > 0 && correlationSquareMax >= 0 && energyMax > 0;
+\t\t\tconst int would_skip = eligible && lum_pulse_pass_cannot_win(energy_floor, correlationM2M3Max,
+\t\t\t\tpass_maxima[mSwitch[mIndex][2]], pass_maxima[mSwitch[mIndex][3]], correlationSquareMax, energyMax);
+#endif''')
+    global_merge = '\t\t\t/* check with currently selected indexes if this one is better */'
+    source = replace(source, global_merge, '''#ifdef LUM_PULSE_PASS_COUNTER
+\t\t\tif (observed) {
+\t\t\t\tconst int won = MULT32_32(energyMax, m3TrackCorrelationSquare) >
+\t\t\t\t                MULT32_32(m3TrackEnergy, correlationSquareMax);
+\t\t\t\t++pulse_pass_counts.offered;
+\t\t\t\tpulse_pass_counts.eligible += eligible;
+\t\t\t\tpulse_pass_counts.would_skip += would_skip;
+\t\t\t\tpulse_pass_counts.failed_audit += would_skip && won;
+\t\t\t\tpulse_pass_counts.eligible_nonwinners += eligible && !won;
+\t\t\t}
+#endif
+''' + global_merge)
     anchor = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) { /* test the 8 possibilities for m0 track */'
     source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS
 \t\t\tif (use_pulse_pairs) {

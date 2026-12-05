@@ -7,7 +7,7 @@
 | P2 | Fused/Indexed Target com pares, persistência e resíduo | Matriz C1–C8 medida, C7 e C8 confirmados no Xeon | Confirmar Ryzen e medir capacidade dos melhores braços |
 | P3 | Ocupação real de SoA | Chegadas fixas, alinhadas e escalonadas medidas | Jitter por pacote, perdas e ciclo de vida em RTP real |
 | P4 | Fixed-G1-RCM N=2/3/4 | [Reprovado para promoção no EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md) | Uma nova hipótese deve satisfazer a margem em fala limpa e ruidosa, com interoperabilidade e escuta controlada |
-| P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused | Avaliar poda de passagem completa com limite seguro |
+| P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused. EXP-092 encontrou baixa incidência em voz real | Retomar com um piso de energia mais seletivo e evidência de cobertura |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
 | P6 | Síntese de curto prazo em lote, EXP-091 | Gate O3/Native+LTO e voz passaram. Triagem contra EXP-081 positiva | B1 direto, composição com encoder, Xeon e pacing |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. Ryzen em teste | Repetições sem perdas ou atrasos e confirmação de 30 minutos |

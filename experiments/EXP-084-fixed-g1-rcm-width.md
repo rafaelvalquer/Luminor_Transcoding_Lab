@@ -20,4 +20,12 @@ Os conjuntos são aninhados antes do filtro de energia, pois dividem o mesmo piv
 
 ## Andamento
 
-A grade e o oráculo estão implementados. Builds, testes executáveis, medições de CPU, frequência de fallback nos corpora, ViSQOL e escuta permanecem pendentes. Nenhuma largura recebe aprovação perceptual ou promoção nesta etapa.
+A build limpa `0648f70` em MinGW GCC 16.2 com LTO portátil completou o oráculo independente em 4.096 subquadros por largura e nos casos dirigidos. O trace de 21.504 quadros conservou a contagem por tipo em todos os braços. A caracterização contra o upstream registrou as diferenças abaixo.
+
+| Largura | Quadros com payload diferente | Quadros com PCM diferente |
+|---|---:|---:|
+| N=2 | 12.974 | 15.256 |
+| N=3 | 12.738 | 14.969 |
+| N=4 | 12.598 | 14.806 |
+
+Frequência de fallback em voz real, interoperabilidade de N2/N3, CPU, ViSQOL e escuta permanecem pendentes. Os três braços seguem aproximados. [Manifesto e logs da triagem](evidence/exp-084-width-gate.zip)

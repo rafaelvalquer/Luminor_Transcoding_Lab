@@ -31,4 +31,16 @@ class PresetTests(unittest.TestCase):
   data=list(csv.reader(io.StringIO(export_results.csv_bytes([r],False).decode('utf-8-sig'))));self.assertEqual(data[1][i],'19.2758')
   with zipfile.ZipFile(io.BytesIO(export_results.xlsx_bytes([r]))) as z:
    self.assertIsNone(z.testzip());xml=ET.fromstring(z.read('xl/worksheets/sheet1.xml'));ns={'x':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'};cell=xml.find(f".//x:c[@r='{export_results.letters(i)}2']/x:v",ns);self.assertEqual(cell.text,'19.2758');ET.fromstring(z.read('xl/worksheets/sheet2.xml'))
+ def test_decoder_occupancy_export(self):
+  hist=[0,0,0,0,3,0,0,0,6]
+  record={'metrics':{'decoder_batch_hist':hist,'decoder_simd_batches':6,'decoder_simd_frame_share':0.8}}
+  exported=list(csv.DictReader(io.StringIO(export_results.csv_bytes([record],False).decode('utf-8-sig'))))[0]
+  self.assertEqual(json.loads(exported['decoder_batch_hist']),hist)
+  self.assertEqual(exported['decoder_simd_batches'],'6')
+  self.assertEqual(exported['decoder_simd_frame_share'],'0.8')
+  with zipfile.ZipFile(io.BytesIO(export_results.xlsx_bytes([record]))) as book:
+   xml=ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+   ns={'x':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+   column=export_results.letters(export_results.FIELDS.index('decoder_simd_batches'))
+   self.assertEqual(xml.find(f".//x:c[@r='{column}2']/x:v",ns).text,'6')
 if __name__=='__main__':unittest.main()

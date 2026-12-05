@@ -5,6 +5,8 @@ FIELDS += ['environment','metrics_schema','pipeline','timer','affinity_policy','
            'encodes','decodes','frames','packets','expected_packets','missing_frames','drain_packets','admission_seconds',
            'p50_ms','p95_ms','p999_ms','simulated_frames','simulated_fps','scheduler_work','profile_functions',
            'qualification','trace_frames','build_sha256','decoder_batches','decoder_full_batches','decoder_cached_history_hits']
+FIELDS += ['decoder_batch_hist','decoder_planned_batch_hist','decoder_simd_available','decoder_simd_batches',
+           'decoder_scalar_batches','decoder_simd_frames','decoder_simd_min_width','decoder_simd_frame_share']
 def rows(records):
  for r in records:
   c=r.get('config',{});m=r.get('metrics',{});v={**c,**m,**r};v['preset']=r.get('preset_name','Manual');v['version']=r.get('version','0.1');v['profile']=c.get('profile',False);v['profile_functions']=m.get('profile');v['mhz_before']=r.get('clock_before',{}).get('mean_mhz');v['mhz_after']=r.get('clock_after',{}).get('mean_mhz');yield [json.dumps(v[k],ensure_ascii=False,separators=(',',':')) if isinstance(v.get(k),(list,dict)) else v.get(k) for k in FIELDS]

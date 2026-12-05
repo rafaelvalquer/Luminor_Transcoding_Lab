@@ -22,11 +22,11 @@
 | EXP-083 | `92ea296`, `9ec84df` | Composição exata C1–C8 | [Triagem e confirmação](../experiments/EXP-083-combined-exact-engine.md). C7 e C8 pouparam 6,90% e 7,46% no Xeon. C4 foi o melhor na triagem Ryzen Windows |
 | EXP-084 | `0648f70`, `codex/v061-exp084` | Matemática e qualidade | [Fixed-G1-RCM N=2/3/4](../experiments/EXP-084-fixed-g1-rcm-width.md). Interoperabilidade confirmada. Todas as larguras reprovaram na fala limpa |
 | EXP-085 | `702c4d5` | Perfil do pós-filtro | [Oito fases instrumentadas](../experiments/EXP-085-postfilter-stage-profile.md). Síntese de curto prazo, tilt e ganho lideraram em três entradas |
-| EXP-086 | `codex/v061-exp086` | Controles Debian do RTPengine | [Protocolo](../experiments/EXP-086-rtpengine-debian-controls.md). 200 pacotes/direção iguais em A/B/C/D e rollback, carga e SRTP pendentes |
-| EXP-087 | `codex/v061-exp087` | Escalonamento, steal e throttling no Xeon | [Protocolo](../experiments/EXP-087-xeon-scheduler-counters.md). 100 ensaios no Xeon, zero perdas e dois ensaios com atrasos e steal observável |
+| EXP-086 | `codex/v061-exp086` | Controles Debian do RTPengine | [Protocolo](../experiments/EXP-086-rtpengine-debian-controls.md). Hashes iguais em A/B/C/D e rollback com uma, duas e oito chamadas. Carga sustentada e SRTP pendentes |
+| EXP-087 | `codex/v061-exp087` | Escalonamento, steal e throttling no Xeon | [Protocolo](../experiments/EXP-087-xeon-scheduler-counters.md). 100 ensaios de escalonamento no Xeon. C7/B1 com voz e checksums iguais, prazos violados em todas as cargas testadas |
 | EXP-088 | `codex/v061-exp088` | Capacidade sustentável no Ryzen | [Protocolo](../experiments/EXP-088-ryzen-realtime-capacity.md). Worker placement, três gates de prazo e confirmação de 30 minutos |
 | EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 | EXP-090 | `1d5c733`, `14383de` | Síntese AVX2 para lotes parciais | [Triagem com pacing e throughput](../experiments/EXP-090-partial-decoder-synthesis.md). Economia de 7,09% e 8,02% no decode com lotes de quatro e seis |
-| EXP-091 | `codex/v061-exp091` | Síntese de curto prazo do pós-filtro | [Gate e contrastes](../experiments/EXP-091-batched-postfilter-synthesis.md). Trace O3 passou com 3.250 lotes AVX2. Triagem cronometrada pendente |
+| EXP-091 | `codex/v061-exp091` | Síntese de curto prazo do pós-filtro | [Gate e contrastes](../experiments/EXP-091-batched-postfilter-synthesis.md). Gate O3 e Native+LTO passou. Redução de CPU no Ryzen de 11,41% em decode e 1,51% no bidirecional contra o braço em pares |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

@@ -12,7 +12,7 @@ Com GCC 16.2.0, o trace comparou PCM, bitstream e estados com o bcg729 upstream 
 
 - SHA-256 do trace de PCM e bitstream `3eea34eacf886294f9211503180c95bf5c571fe55bdc1310ea1c4f45292ceff1`.
 - SHA-256 da trilha de estado `6551e833d33432bd3f2c716c75f1b1faa006f65599d5139c507c4acca20a227e`.
-- Manifesto e logs locais em `build/v061-short-term/` no worktree do experimento. A execução O3 ocorreu no código do protótipo antes do commit.
+- O [arquivo de evidência](evidence/exp-091-postfilter-synthesis.zip) reúne os manifestos, logs e resultados. A execução O3 ocorreu no código do protótipo antes do commit.
 
 ```sh
 python tools/prepare.py
@@ -34,4 +34,17 @@ BUILD/bin/lab-baseline --audio wav --wav VOZ.wav --wav-spread 1 --law pcma --exp
 python tools/measure_research.py compiler --build-dir BUILD --environment RYZEN --wav VOZ.wav --wav-spread --decode-input VOZ.g729 --direction decode --matrix-workers 1 --repeat 10 --seconds 5 --warmup 2 --case postfilter-residual-avx2-pairs-native-lto --case postfilter-residual-avx2-short-term-native-lto
 ```
 
-O arquivo `VOZ.g729` é o corpus de decode congelado pelo encoder bcg729 com `lab-baseline --export-decode-input`. Para o contraste com B1 em Native+LTO, use `--case baseline-native-lto` no lugar do primeiro `--case`. Para LTO portátil, use os sufixos `-lto` nos candidatos e `--case baseline-lto-control` quando esse alvo corresponder a B1. As medições cronometradas, os gates LTO e a equivalência com voz real do novo estágio estão pendentes.
+O arquivo `VOZ.g729` é o corpus de decode congelado pelo encoder bcg729 com `lab-baseline --export-decode-input`. Para o contraste com B1 em Native+LTO, use `--case baseline-native-lto` no lugar do primeiro `--case`. Para LTO portátil, use os sufixos `-lto` nos candidatos e `--case baseline-lto-control` quando esse alvo corresponder a B1.
+
+## Triagem Native+LTO no Ryzen Windows
+
+O snapshot `b45e3a6` repetiu o gate de 21.504 quadros, 41.438.208 bytes de estado e 3.250 lotes de curto prazo com Native+LTO. O adaptador Annex A codificou PCM16 alinhado a 80 amostras e decodificou o mesmo bitstream de B1 em cada braço, com um byte de apagamento zero antes de cada payload de dez bytes. Os 7.209 quadros EN e 18.495 PT produziram os mesmos hashes de bitstream e PCM nos três braços. O teste de voz replica o payload oficial do adaptador pelas oito lanes. A independência entre entradas e os estados é exercitada pelo trace.
+
+Cada direção usou dez pares alternados, 5 s por braço após 2 s de aquecimento, 200 chamadas, um worker fixado, PCMA, WAV LibriSpeech congelado e o mesmo G.729 no decode. O controle foi `postfilter-residual-avx2-pairs-native-lto` com as mesmas opções do codec e do runner.
+
+| Direção | CPU mediana controle → candidato, µs/quadro | Vazão mediana controle → candidato, quadros/s | Economia pareada de CPU, IC95% exploratório |
+|---|---:|---:|---:|
+| Decode | 2,026 → 1,798 | 485.207 → 553.878 | 11,41% [10,52%, 13,30%] |
+| Bidirecional | 6,389 → 6,318 | 155.417 → 156.358 | 1,51% [0,24%, 2,26%] |
+
+O resultado favorece continuar a hipótese no decode. O contraste direto contra B1, a combinação com o encoder otimizado e a confirmação de pacing ainda precisam ser medidos.

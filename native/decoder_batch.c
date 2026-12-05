@@ -34,6 +34,9 @@
 #include "decoder_synthesis_pairs_avx2.h"
 _Static_assert(L_SUBFRAME == 40 && NB_LSP_COEFF == 10, "unexpected paired synthesis geometry");
 #endif
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+#include "postfilter_batch.h"
+#endif
 #endif
 
 _Static_assert(L_FRAME == 2 * L_SUBFRAME, "the active decoder expects two subframes");
@@ -217,6 +220,60 @@ static void complete_subframe(const LumDecodeLane *lane, ActiveFrame *frame, int
     memcpy(lane->pcm + offset, post_filtered, sizeof(post_filtered));
 }
 
+#if defined(LUM_DECODER_HAS_AVX2_KERNEL) && defined(LUM_POSTFILTER_SYNTHESIS_PAIRS)
+static unsigned complete_subframe_short_term(const LumDecodeLane *lanes, ActiveFrame *frames, int subframe)
+{
+    const int offset = subframe * L_SUBFRAME;
+    LumPostFilterInput input[LUM_DECODE_BATCH_WIDTH];
+    SynthesisSoa soa;
+    int all_safe = 1;
+
+    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+        bcg729DecoderChannelContextStruct *context = lanes[lane].context;
+        lum_prepare_postfilter(context, frames[lane].lp + subframe * NB_LSP_COEFF,
+            context->reconstructedSpeech + NB_LSP_COEFF + offset, frames[lane].pitch_delay, offset,
+            &input[lane]);
+        int32_t coefficient_sum = 0;
+        for (int tap = 0; tap < NB_LSP_COEFF; ++tap) {
+            const int32_t coefficient = input[lane].coefficients[tap];
+            coefficient_sum += coefficient < 0 ? -coefficient : coefficient;
+        }
+        /* Bound every signed scalar prefix, including the Q12 rounding addition. */
+        all_safe &= coefficient_sum <= (INT32_MAX - 2048) / 32768 - 4096;
+    }
+
+    if (all_safe) {
+        for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+            const word16_t *history = lanes[lane].context->shortTermFilteredResidualSignal - NB_LSP_COEFF;
+            for (int tap = 0; tap < NB_LSP_COEFF; ++tap) {
+                soa.lp[tap][lane] = input[lane].coefficients[tap];
+                soa.reconstructed[tap][lane] = history[tap];
+            }
+            for (int sample = 0; sample < L_SUBFRAME; ++sample) {
+                soa.excitation[sample][lane] = input[lane].tilt[sample];
+            }
+        }
+        lum_synthesis_pairs(soa.excitation, soa.lp, soa.reconstructed);
+    }
+
+    for (unsigned lane = 0; lane < LUM_DECODE_BATCH_WIDTH; ++lane) {
+        bcg729DecoderChannelContextStruct *context = lanes[lane].context;
+        word16_t *short_term = context->shortTermFilteredResidualSignal;
+        if (all_safe) {
+            for (int sample = 0; sample < L_SUBFRAME; ++sample) {
+                short_term[sample] = soa.reconstructed[NB_LSP_COEFF + sample][lane];
+            }
+        } else {
+            synthesisFilter(input[lane].tilt, input[lane].coefficients, short_term);
+        }
+        word16_t *pcm = lanes[lane].pcm + offset;
+        lum_finish_postfilter(context, context->reconstructedSpeech + NB_LSP_COEFF + offset, offset, pcm);
+        postProcessing(context, pcm);
+    }
+    return (unsigned)all_safe;
+}
+#endif
+
 static void finish_active_frame(bcg729DecoderChannelContextStruct *context)
 {
     memmove(context->excitationVector, context->excitationVector + L_FRAME,
@@ -243,12 +300,20 @@ int lum_decode_batch_uses_simd(unsigned count)
 #endif
 }
 
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+static int decode_active_batch(const LumDecodeLane *lanes, unsigned count, LumDecodeHistory *history,
+    unsigned *short_term_simd_subframes)
+#else
 int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, LumDecodeHistory *history)
+#endif
 {
     assert(count <= LUM_DECODE_BATCH_WIDTH);
     LUM_SCOPE(P_DECODE);
     ActiveFrame frames[LUM_DECODE_BATCH_WIDTH];
     int cache_hit = 0;
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+    if (short_term_simd_subframes) *short_term_simd_subframes = 0;
+#endif
 #ifdef LUM_DECODER_HAS_AVX2_KERNEL
     const int use_soa = lum_decode_batch_uses_simd(count);
     _Static_assert(NB_LSP_COEFF == 10, "cached history stores ten LPC samples");
@@ -293,8 +358,16 @@ int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, L
         }
         {
             LUM_SCOPE(P_POSTFILTER);
-            for (unsigned lane = 0; lane < count; ++lane) {
-                complete_subframe(&lanes[lane], &frames[lane], subframe);
+#if defined(LUM_DECODER_HAS_AVX2_KERNEL) && defined(LUM_POSTFILTER_SYNTHESIS_PAIRS)
+            if (use_soa && count == LUM_DECODE_BATCH_WIDTH) {
+                const unsigned invoked = complete_subframe_short_term(lanes, frames, subframe);
+                if (short_term_simd_subframes) *short_term_simd_subframes += invoked;
+            } else
+#endif
+            {
+                for (unsigned lane = 0; lane < count; ++lane) {
+                    complete_subframe(&lanes[lane], &frames[lane], subframe);
+                }
             }
         }
     }
@@ -306,6 +379,20 @@ int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, L
     }
     return cache_hit;
 }
+
+#ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
+int lum_decode_active_batch_cached(const LumDecodeLane *lanes, unsigned count, LumDecodeHistory *history)
+{
+    return decode_active_batch(lanes, count, history, NULL);
+}
+
+unsigned lum_decode_active_batch_short_term_coverage(const LumDecodeLane *lanes, unsigned count)
+{
+    unsigned subframes;
+    (void)decode_active_batch(lanes, count, NULL, &subframes);
+    return subframes;
+}
+#endif
 
 void lum_decode_active_batch(const LumDecodeLane *lanes, unsigned count)
 {

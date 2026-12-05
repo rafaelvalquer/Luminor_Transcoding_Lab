@@ -59,6 +59,21 @@ def paired(left, right, seed):
     return out
 
 
+def compiler_trial_order(order, repetition, pattern):
+    if pattern == 'alternating':
+        return order if repetition % 2 else list(reversed(order))
+    size = len(order)
+    cycle, offset = divmod(repetition - 1, size)
+    row = [order[offset]]
+    for position in range(1, size):
+        step = (position + 1) // 2
+        index = offset + step if position % 2 else offset - step
+        row.append(order[index % size])
+    if size % 2 and cycle % 2:
+        row.reverse()
+    return row
+
+
 def decoder_occupancy_cases(variant, calls, traffic='staggered', include_partial=False,
                             include_short_term_partial=False):
     builds = {'b1': 'baseline', 'c2': 'decoder-batch-avx2-pairs',
@@ -224,6 +239,7 @@ def cases(group, machine):
                 (f'{encoder}-decoder-pairs-residual', f'{encoder}-decoder-persistent-residual'),
                 (f'{encoder}-decoder-pairs-residual', f'{encoder}-decoder-partial-residual'),
                 (f'{encoder}-decoder-partial-residual', f'{encoder}-decoder-short-term-partial-residual'),
+                (f'{encoder}-decoder-pairs-residual', f'{encoder}-decoder-short-term-partial-residual'),
                 ('postfilter-residual-avx2-short-term-partial', f'{encoder}-decoder-short-term-partial-residual'),
                 (WRAP_PAIRS_FAMILY, f'{encoder}-decoder-pairs'),
             )
@@ -310,6 +326,10 @@ def main():
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--start-repetition', type=int, default=1,
                         help='continue an interrupted series with the original trial numbers and order')
+    parser.add_argument('--trial-order', choices=('alternating', 'balanced'), default='alternating',
+                        help='balanced position and predecessor order for compiler contrasts')
+    parser.add_argument('--capture-linux-counters', action='store_true',
+                        help='include Linux CPU and cgroup counter deltas around each trial')
     parser.add_argument('--seconds', type=int, default=3)
     parser.add_argument('--warmup', type=int, default=1)
     parser.add_argument('--seed', type=int, default=174)
@@ -332,6 +352,8 @@ def main():
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
+    if args.trial_order == 'balanced' and args.group != 'compiler':
+        parser.error('Balanced order is available for compiler comparisons')
     if min(args.repeat, args.start_repetition) < 1 or not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 120:
         parser.error('Invalid repeat or duration')
     if args.wav and not args.wav.is_file():
@@ -430,7 +452,6 @@ def main():
                              for line in cache.read_text(encoding='utf-8').splitlines()
                              if line.startswith(('CMAKE_BUILD_TYPE:', 'CMAKE_C_FLAGS', 'CMAKE_CXX_FLAGS',
                                                  'CMAKE_C_COMPILER:', 'CMAKE_CXX_COMPILER:', 'LAB_')) and '=' in line}
-    (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     rng = random.Random(args.seed)
     order = list(available)
     if occupancy:
@@ -444,6 +465,10 @@ def main():
         order = [name for block in blocks for name in block]
     else:
         rng.shuffle(order)
+    trial_orders = {rep: compiler_trial_order(order, rep, args.trial_order)
+                    for rep in range(args.start_repetition, args.start_repetition + args.repeat)}
+    manifest['trial_orders'] = trial_orders
+    (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     records = {}
     counters = ('fps', 'cpu_us_per_frame', 'cpu_percent_workers', 'p99_ms', 'p999_ms', 'late', 'missing')
     occupancy_fields = ('decoder_batches', 'decoder_full_batches', 'decoder_simd_batches', 'decoder_simd_frames',
@@ -460,8 +485,8 @@ def main():
     with out_csv.open('w', newline='', encoding='utf-8') as target:
         writer = csv.writer(target)
         writer.writerow(('case', 'repetition', 'calls', 'workers', *counters))
-        for rep in range(args.start_repetition, args.start_repetition + args.repeat):
-            for name in order if rep % 2 else reversed(order):
+        for rep, cases_for_round in trial_orders.items():
+            for name in cases_for_round:
                 config = {'backend': 'baseline', 'calls': 200, 'workers': 1, 'seconds': args.seconds,
                           'warmup': args.warmup, 'direction': 'both', 'mode': 'throughput', 'law': 'pcma',
                           'traffic': 'staggered', 'audio': 'synthetic', 'ptime': 20, 'batch': 8,
@@ -485,7 +510,7 @@ def main():
                 for key, value in config.items():
                     command += ['--' + key.replace('_', '-'), str(int(value) if type(value) is bool else value)]
                 trial_id = f'{rep:02}-{name}'
-                scheduler_before = scheduler_snapshot() if args.group == 'scheduler' else None
+                scheduler_before = scheduler_snapshot() if args.group == 'scheduler' or args.capture_linux_counters else None
                 process = subprocess.run(command, capture_output=True, text=True,
                                          timeout=args.seconds + args.warmup + 40)
                 scheduler_after = scheduler_snapshot() if scheduler_before is not None else None

@@ -37,5 +37,6 @@
 | EXP-098 | `fefc290` | Decoder persistente | [Ciclo de vida e lanes](../experiments/EXP-098-decoder-context-lifecycle.md). Gate de recriação e estado integrado |
 | EXP-099 | `codex/v061-exp099` | Compiladores e validação | [Controle PGO portátil](../experiments/EXP-099-portable-pgo.md). Gate exato no Xeon e 120 ensaios. PGO portátil economizou 4,86% de CPU em decode frente a LTO |
 | EXP-100 | `cbe4eb5` | AGC em lote | [Ablação Xeon](../experiments/EXP-100-batched-postfilter-agc.md). Gate exato e economia de 3,77% em decode e 0,45% no bidirecional |
+| EXP-101 | `codex/v061-exp101` | Estatística e Xeon | [Confirmação balanceada](../experiments/EXP-101-xeon-balanced-confirmation.md). Ordem por posição e vizinhos, campanha longa pendente |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

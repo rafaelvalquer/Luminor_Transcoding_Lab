@@ -363,9 +363,9 @@ def main():
         for variant in variants:
             reference = f'fixed-g1-rcm-{variant}'
             if reference in approximate:
-                contrasts.extend((reference, name) for name in (f'fixed-g1-rcm-n2-{variant}',
-                                                                f'fixed-g1-rcm-n3-{variant}')
-                                 if name in approximate)
+                other_widths = (f'{family}-{variant}' for family in APPROXIMATE_FAMILIES
+                                if family != 'fixed-g1-rcm')
+                contrasts.extend((reference, name) for name in other_widths if name in approximate)
     decoder_prefixes = ('decoder-batch-', 'postfilter-residual-', f'{WRAP_PAIRS_FAMILY}-')
     if args.group == 'compiler' and args.direction not in ('decode', 'both'):
         if any(name.startswith(decoder_prefixes) for name in args.case or ()):

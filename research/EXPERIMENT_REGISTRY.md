@@ -32,5 +32,6 @@
 | EXP-093 | `7c4bf45` | Compiladores e Xeon | Matriz GCC com avaliação EN e treino PT separados, em execução |
 | EXP-094 | `codex/v061-exp094` | Síntese de curto prazo em lotes parciais | [Protótipo e contrastes](../experiments/EXP-094-partial-postfilter-synthesis.md). Validação executada pendente |
 | EXP-095 | `codex/v061-exp095` | Escalonamento multicore | [Fases dos workers](../experiments/EXP-095-worker-phase-offsets.md). Distribuição submilissegundo, contraste pendente |
+| EXP-096 | `6d6eb92` | Matemática e qualidade | [Fixed-G1-RCM N=5](../experiments/EXP-096-fixed-g1-rcm-n5.md). Família e oráculo preparados, resultados pendentes |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

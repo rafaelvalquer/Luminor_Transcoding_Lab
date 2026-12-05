@@ -52,6 +52,7 @@ jobs:
           --family postfilter-residual-avx2-short-term-partial
           --family pulse-pairs-fused-decoder-partial-residual
           --family pulse-pairs-fused-decoder-short-term-partial-residual
+          --family fixed-g1-rcm-n5
           --characterize-approximate
       - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
@@ -99,6 +100,7 @@ jobs:
           --family postfilter-residual-avx2-short-term-partial
           --family pulse-pairs-indexed-target-decoder-partial-residual
           --family pulse-pairs-indexed-target-decoder-short-term-partial-residual
+          --family fixed-g1-rcm-n5
           --characterize-approximate
       - name: Metrics, backend and export
         run: |

@@ -179,6 +179,7 @@ struct Channel {
  Enc enc;
  Dec dec;
  int stream,offset;
+ uint64_t paced_hash=14695981039346656037ULL;
  PCM pcm{};
  G729 out729{};
  G711 out711{};
@@ -567,7 +568,11 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
       }
       for(auto*x:channels){
        x->offset=(x->offset+1)%400;
-       if(record&&c.checksum){if(forward)st.hash=mix(st.hash,x->out729[0]);if(reverse)st.hash=mix(st.hash,x->out711[0]);}
+       if(record&&c.checksum){
+        auto& hash=rt?x->paced_hash:st.hash;
+        if(forward)hash=mix(hash,x->out729[0]);
+        if(reverse)hash=mix(hash,x->out711[0]);
+       }
       }
      }
      if(record){if(forward){st.enc+=n;st.batches++;st.lanes+=n;st.batch_hist[n]++;}if(reverse)st.dec+=n;}
@@ -599,6 +604,12 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
   }tick++;
  }
  if(counting)st.cpu=cpu_seconds()-cpu0;
+ // Canonical channel order keeps the paced checksum independent of batch width.
+ if(rt&&c.checksum&&!scheduler){
+  for(const auto& channel:ch)
+   for(unsigned shift=0;shift<64;shift+=8)
+    st.hash=mix(st.hash,static_cast<uint8_t>(channel.paced_hash>>shift));
+ }
 #ifdef LAB_PROFILE
  lum_profile_enable(0);lum_profile_get(&st.profile);
 #endif

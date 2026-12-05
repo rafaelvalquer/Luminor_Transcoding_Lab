@@ -47,6 +47,18 @@ def check_decoder_occupancy(binary, partial=False):
     print('PASS planned and realized decoder batch occupancy')
 
 
+def check_paced_checksum(baseline, candidate):
+    options = dict(calls=40, direction='both', mode='realtime', ptime=20,
+                   traffic='staggered', audio='synthetic', checksum=1)
+    scalar = run(baseline, **options)
+    batched = run(candidate, batch=8, **options)
+    for result in (scalar, batched):
+        assert result['expected_packets'] == result['packets'] == 4000, result
+    assert batched['decoder_batch_hist'][2] == 2000, batched
+    assert scalar['checksum'] == batched['checksum'] and scalar['checksum'], (scalar, batched)
+    print('PASS paced checksum across single-channel and paired traversal')
+
+
 def main(binary):
     for ptime in (10, 20, 30, 40):
         scheduler = run(binary, pipeline='scheduler', ptime=ptime, telemetry=1)
@@ -88,5 +100,6 @@ if __name__ == '__main__':
     main(Path(sys.argv[1]).resolve())
     if len(sys.argv) > 2:
         check_decoder_occupancy(Path(sys.argv[2]).resolve())
+        check_paced_checksum(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
     if len(sys.argv) > 3:
         check_decoder_occupancy(Path(sys.argv[3]).resolve(), partial=True)

@@ -276,6 +276,117 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
     }
 }
 
+constexpr int lifecycle_lanes = 8;
+constexpr int lifecycle_frames = 48;
+
+struct LifecycleCoverage {
+    unsigned reopened = 0;
+    unsigned reordered = 0;
+    unsigned scalar_advances = 0;
+    unsigned invalidations = 0;
+    unsigned cache_hits = 0;
+    unsigned cache_misses = 0;
+};
+
+void write_lifecycle_frame(std::ofstream& out, std::ofstream& states, Channel& channel,
+                           uint8_t length, bool erased, const Pcm& decoded) {
+#ifdef LAB_DECODER_BATCH
+    Pcm expected{};
+    decode_frame(channel.oracle.get(), channel.bits, length, erased, expected);
+    if (decoded != expected) throw std::runtime_error("Lifecycle decoder PCM differs from oracle");
+    check_decoder_buffers(*channel.decoder, *channel.oracle);
+#else
+    (void)erased;
+#endif
+    write_frame(out, channel, length, decoded);
+    write_decoder_state(states, *channel.decoder);
+}
+
+void run_lifecycle(std::ofstream& out, std::ofstream& states, uint32_t seed, LifecycleCoverage& coverage) {
+    std::vector<Channel> channels;
+    channels.reserve(lifecycle_lanes);
+    for (int i = 0; i < lifecycle_lanes; ++i) channels.emplace_back(false, seed + 7919 * i);
+#ifdef LAB_DECODER_BATCH
+    static_assert(lifecycle_lanes == LUM_DECODE_BATCH_WIDTH);
+    LumDecodeHistory history{};
+    std::array<int, lifecycle_lanes> order{};
+    for (int i = 0; i < lifecycle_lanes; ++i) order[i] = i;
+    const bool can_cache = lum_decode_batch_uses_simd(lifecycle_lanes);
+#endif
+
+    for (int frame = 0; frame < lifecycle_frames; ++frame) {
+        const bool reopen = frame == 8 || frame == 32;
+        const bool reorder = frame == 16 || frame == 32;
+        const bool advance = frame == 24 || frame == 40;
+        const int affected = frame == 8 || frame == 24 ? 1 : 5;
+#ifdef LAB_DECODER_BATCH
+        if ((reopen || reorder || advance) && can_cache && !history.valid)
+            throw std::runtime_error("Lifecycle transition requires primed history");
+#endif
+        if (reopen) {
+            auto& channel = channels[affected];
+#ifdef LAB_DECODER_BATCH
+            // Clear the cached pointers before destroying their owning context.
+            history = {};
+            channel.oracle.reset();
+#endif
+            channel.decoder.reset();
+            channel.encoder.reset();
+            channel = Channel(false, seed + 71 * frame);
+            ++coverage.reopened;
+            ++coverage.invalidations;
+        }
+        if (reorder) {
+#ifdef LAB_DECODER_BATCH
+            std::rotate(order.begin(), order.begin() + 3, order.end());
+#endif
+            ++coverage.reordered;
+        }
+        if (advance) {
+            auto& channel = channels[affected];
+#ifdef LAB_DECODER_BATCH
+            // A scalar PLC step changes state at the same address and leaves the lane order intact.
+            history.valid = 0;
+#endif
+            Pcm decoded{};
+            decode_frame(channel.decoder.get(), channel.bits, 0, true, decoded);
+            write_lifecycle_frame(out, states, channel, 0, true, decoded);
+            ++coverage.scalar_advances;
+            ++coverage.invalidations;
+        }
+
+        std::array<Pcm, lifecycle_lanes> decoded{};
+        for (int i = 0; i < lifecycle_lanes; ++i) {
+            auto& channel = channels[i];
+            channel.fill(frame + 32, i);
+            uint8_t length = 0;
+            bcg729Encoder(channel.encoder.get(), channel.pcm.data(), channel.bits.data(), &length);
+            if (length != 10) throw std::runtime_error("Lifecycle trace expects active speech");
+        }
+#ifdef LAB_DECODER_BATCH
+        std::array<LumDecodeLane, lifecycle_lanes> lanes{};
+        for (int lane = 0; lane < lifecycle_lanes; ++lane) {
+            const int i = order[lane];
+            lanes[lane] = {channels[i].decoder.get(), channels[i].bits.data(), decoded[i].data()};
+        }
+        const bool hit = lum_decode_active_batch_cached(lanes.data(), lanes.size(), &history) != 0;
+        const bool expected_hit = can_cache && frame != 0 && !reopen && !reorder && !advance;
+        if (hit != expected_hit || (history.valid != 0) != can_cache)
+            throw std::runtime_error("Unexpected lifecycle cache transition at frame " + std::to_string(frame));
+        if (can_cache) {
+            if (hit) ++coverage.cache_hits;
+            else ++coverage.cache_misses;
+        }
+#else
+        for (int i = 0; i < lifecycle_lanes; ++i)
+            decode_frame(channels[i].decoder.get(), channels[i].bits, 10, false, decoded[i]);
+#endif
+        // Write by channel ID so lane permutations can be compared against the scalar reference.
+        for (int i = 0; i < lifecycle_lanes; ++i)
+            write_lifecycle_frame(out, states, channels[i], 10, false, decoded[i]);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -284,27 +395,44 @@ int main(int argc, char** argv) {
             std::cout << (has_avx2() ? "avx2\n" : "portable\n");
             return 0;
         }
-        if (argc != 3 && argc != 4) throw std::runtime_error("Usage: codec-trace BACKEND OUTPUT [DECODER_STATES]");
-        const std::string name = argv[1];
+        const bool lifecycle = argc >= 2 && std::string(argv[1]) == "--lifecycle";
+        const int first = lifecycle ? 2 : 1;
+        const bool has_states = argc == first + 3;
+        if ((!has_states && argc != first + 2) || (lifecycle && !has_states))
+            throw std::runtime_error("Usage: codec-trace BACKEND OUTPUT [DECODER_STATES]\n"
+                                     "       codec-trace --lifecycle baseline OUTPUT DECODER_STATES");
+        const std::string name = argv[first];
+        if (lifecycle && name != "baseline") throw std::runtime_error("Lifecycle trace requires the baseline mode");
         const Backend engine = backend(name);
         if (name.rfind("avx2-", 0) == 0 && !has_avx2()) return 77;
 
-        std::ofstream out(argv[2], std::ios::binary | std::ios::trunc);
+        std::ofstream out(argv[first + 1], std::ios::binary | std::ios::trunc);
         out.exceptions(std::ios::badbit | std::ios::failbit);
         std::ofstream states;
-        if (argc == 4) {
+        if (has_states) {
             states.exceptions(std::ios::badbit | std::ios::failbit);
-            states.open(argv[3], std::ios::binary | std::ios::trunc);
+            states.open(argv[first + 2], std::ios::binary | std::ios::trunc);
         }
         luminor_set_flags(engine.search_flags);
-        for (uint32_t seed : {2317U, 123509U}) {
-            for (bool vad : {false, true}) {
-                for (int count : {1, 4, 8, 13, 16})
-                    run_sequence(out, argc == 4 ? &states : nullptr, engine, count, vad, seed);
+        if (lifecycle) {
+            LifecycleCoverage coverage;
+            for (uint32_t seed : {2317U, 123509U}) run_lifecycle(out, states, seed, coverage);
+            std::cout << "lifecycle reopened channels: " << coverage.reopened << '\n'
+                      << "lifecycle reordered batches: " << coverage.reordered << '\n'
+                      << "lifecycle scalar advances: " << coverage.scalar_advances << '\n'
+                      << "lifecycle explicit invalidations: " << coverage.invalidations << '\n'
+                      << "lifecycle cached history hits: " << coverage.cache_hits << '\n'
+                      << "lifecycle cached history misses: " << coverage.cache_misses << '\n';
+        } else {
+            for (uint32_t seed : {2317U, 123509U}) {
+                for (bool vad : {false, true}) {
+                    for (int count : {1, 4, 8, 13, 16})
+                        run_sequence(out, has_states ? &states : nullptr, engine, count, vad, seed);
+                }
             }
         }
         out.close();
-        if (argc == 4) states.close();
+        if (has_states) states.close();
 #ifdef LAB_DECODER_BATCH
         std::cout << "full decoder batches: " << full_decoder_batches << '\n';
         std::cout << "decoder AVX2 batches: " << avx2_decoder_batches << '\n';

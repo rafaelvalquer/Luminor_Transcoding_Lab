@@ -14,11 +14,11 @@ import uuid
 if __package__:
     from .compiler_matrix import (APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
                                   DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, POSTFILTER_FAMILIES,
-                                  PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY)
+                                  PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY, is_batched_decoder)
 else:
     from compiler_matrix import (APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
                                  DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, POSTFILTER_FAMILIES,
-                                 PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY)
+                                 PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY, is_batched_decoder)
 
 def digest(path):
     hasher = hashlib.sha256()
@@ -57,9 +57,11 @@ def paired(left, right, seed):
     return out
 
 
-def decoder_occupancy_cases(variant, calls, traffic='staggered'):
+def decoder_occupancy_cases(variant, calls, traffic='staggered', include_partial=False):
     builds = {'b1': 'baseline', 'c2': 'decoder-batch-avx2-pairs',
               'c6': 'postfilter-residual-avx2-pairs', 'persistent': 'decoder-batch-avx2-persistent'}
+    if include_partial:
+        builds['partial'] = 'postfilter-residual-avx2-partial'
     configs, contrasts = {}, []
     for ptime in (10, 20, 30):
         for batch in (1, 2, 4, 8):
@@ -72,6 +74,8 @@ def decoder_occupancy_cases(variant, calls, traffic='staggered'):
                 if arm != 'b1':
                     contrasts.append((f'b1-{geometry}', name))
             contrasts.extend((f'c2-{geometry}', f'{arm}-{geometry}') for arm in ('c6', 'persistent'))
+            if include_partial:
+                contrasts.append((f'c6-{geometry}', f'partial-{geometry}'))
     return configs, contrasts
 
 
@@ -100,16 +104,22 @@ def check_decoder_occupancy(trial, config, metrics, batched):
     if batched:
         actual = metrics['decoder_batch_hist']
         simd = metrics['decoder_simd_batches']
-        expected_simd = actual[8] if metrics['decoder_simd_available'] else 0
+        min_width = metrics.get('decoder_simd_min_width', 8 if metrics['decoder_simd_available'] else 0)
+        if min_width not in (0, 4, 8) or bool(min_width) != metrics['decoder_simd_available']:
+            raise RuntimeError(f'{trial}: unexpected decoder SIMD width')
+        simd_widths = range(min_width, len(actual)) if min_width else ()
+        expected_simd = sum(actual[width] for width in simd_widths)
+        expected_simd_frames = sum(width * actual[width] for width in simd_widths)
         if (metrics['decoder_planned_batch_hist'] != planned
                 or any(done > offered for done, offered in zip(actual, planned, strict=True))
                 or not metrics['missing'] and actual != planned
                 or sum(actual) != metrics['decoder_batches']
                 or actual[8] != metrics['decoder_full_batches']
                 or sum(width * count for width, count in enumerate(actual)) != metrics['decodes']
+                or metrics.get('decoder_simd_frames', expected_simd_frames) != expected_simd_frames
                 or simd != expected_simd or simd + metrics['decoder_scalar_batches'] != sum(actual)):
             raise RuntimeError(f'{trial}: decoder occupancy differs from the paced workload')
-        metrics['decoder_simd_frame_share'] = 8 * simd / metrics['decodes'] if metrics['decodes'] else None
+        metrics['decoder_simd_frame_share'] = expected_simd_frames / metrics['decodes'] if metrics['decodes'] else None
 
 
 def cases(group, machine):
@@ -246,6 +256,8 @@ def cases(group, machine):
                    for variant, _ in decoder_variants]
                 + [(f'postfilter-residual-avx2-{variant}', f'postfilter-residual-avx2-pairs-{variant}')
                    for variant, _ in decoder_variants]
+                + [(f'postfilter-residual-avx2-pairs-{variant}', f'postfilter-residual-avx2-partial-{variant}')
+                   for variant, _ in decoder_variants]
                 + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
                    for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')
@@ -282,10 +294,12 @@ def main():
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--matrix-workers', type=int, choices=(1, 2), help='override the compiler matrix placement')
+    parser.add_argument('--matrix-batch', type=int, choices=range(1, 9), help='set the compiler matrix batch limit')
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
     parser.add_argument('--occupancy-variant', choices=('o3', 'lto', 'native-lto'), default='lto')
     parser.add_argument('--occupancy-calls', type=int, default=200)
     parser.add_argument('--occupancy-traffic', choices=('aligned', 'staggered'), default='staggered')
+    parser.add_argument('--occupancy-partial', action='store_true', help='include the experimental partial SIMD family')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
@@ -295,8 +309,8 @@ def main():
         parser.error(f'WAV not found: {args.wav}')
     if args.wav_spread and not args.wav:
         parser.error('--wav-spread requires --wav')
-    if args.matrix_workers and args.group != 'compiler':
-        parser.error('--matrix-workers requires the compiler experiment')
+    if (args.matrix_workers or args.matrix_batch) and args.group != 'compiler':
+        parser.error('--matrix-workers and --matrix-batch require the compiler experiment')
     occupancy = args.group == 'decoder-occupancy'
     if occupancy and (not args.decode_input or args.direction == 'encode' or not 1 <= args.occupancy_calls <= 20000):
         parser.error('decoder-occupancy requires --decode-input, decode/both and 1 to 20000 calls')
@@ -308,7 +322,8 @@ def main():
 
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
     if occupancy:
-        configs, contrasts = decoder_occupancy_cases(args.occupancy_variant, args.occupancy_calls, args.occupancy_traffic)
+        configs, contrasts = decoder_occupancy_cases(
+            args.occupancy_variant, args.occupancy_calls, args.occupancy_traffic, args.occupancy_partial)
     else:
         configs, contrasts = cases(args.group, machine)
     variants = {'o3': 'baseline-o3', 'lto': 'baseline-lto-control', 'native-lto': 'baseline-native-lto'}
@@ -395,7 +410,7 @@ def main():
         rng.shuffle(order)
     records = {}
     counters = ('fps', 'cpu_us_per_frame', 'cpu_percent_workers', 'p99_ms', 'p999_ms', 'late', 'missing')
-    occupancy_fields = ('decoder_batches', 'decoder_full_batches', 'decoder_simd_batches',
+    occupancy_fields = ('decoder_batches', 'decoder_full_batches', 'decoder_simd_batches', 'decoder_simd_frames',
                         'decoder_scalar_batches', 'decoder_cached_history_hits', 'decoder_simd_frame_share')
     if args.group == 'scheduler':
         counters = ('cpu_percent_workers', 'expected_packets', 'wake_p99_ms', 'queue_p99_ms',
@@ -427,6 +442,8 @@ def main():
                 if args.matrix_workers:
                     config.update(workers=args.matrix_workers, calls=200 * args.matrix_workers,
                                   affinity='smt' if args.matrix_workers == 2 else 'physical')
+                if args.matrix_batch:
+                    config['batch'] = args.matrix_batch
                 exe = config.pop('binary', 'lab-baseline')
                 command = [str(binary(exe))]
                 for key, value in config.items():
@@ -453,13 +470,11 @@ def main():
                     if workers[0]['cpu_id'] != occupancy_cpu_id:
                         raise RuntimeError(f'{trial_id}: CPU changed within the occupancy experiment')
                     check_decoder_occupancy(trial_id, config, metrics, batched=not name.startswith('b1-'))
-                decoder_batched = name.startswith(('decoder-batch-', f'{WRAP_PAIRS_FAMILY}-',
-                                                   'postfilter-residual-avx2-pairs-',
-                                                   *(f'{encoder}-decoder-' for encoder in COMBINED_ENCODERS)))
-                running_decoder = config['direction'] in ('decode', 'both')
-                if running_decoder and decoder_batched and not metrics.get('decoder_full_batches'):
+                full_width_decode = (config['direction'] in ('decode', 'both') and config['batch'] >= 8
+                                     and is_batched_decoder(name))
+                if full_width_decode and not metrics.get('decoder_full_batches'):
                     raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
-                if running_decoder and decoder_batched and '-persistent-' in name and not metrics.get('decoder_cached_history_hits'):
+                if full_width_decode and '-persistent-' in name and not metrics.get('decoder_cached_history_hits'):
                     raise RuntimeError(f'{trial_id}: no decoder history was reused between batches')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):

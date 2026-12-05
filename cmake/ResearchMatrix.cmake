@@ -291,6 +291,7 @@ set(decoder_arms
  "decoder-batch-avx2-persistent|baseline|persistent|OFF|none"
  "postfilter-residual-avx2|fixed-wrap|none|ON|none"
  "postfilter-residual-avx2-pairs|fixed-wrap|pairs|ON|none"
+ "postfilter-residual-avx2-partial|fixed-wrap|partial|ON|none"
  "fixed-wrap-decoder-pairs|fixed-wrap|pairs|OFF|none")
 foreach(encoder_family pulse-pairs-fused pulse-pairs-indexed-target)
  list(APPEND decoder_arms
@@ -348,8 +349,11 @@ foreach(arm IN LISTS decoder_arms)
   if(NOT batch_mode STREQUAL "scalar")
    target_compile_definitions(codec_${kind} PRIVATE LUM_DECODER_BATCH_AVX2=1)
   endif()
-  if(batch_mode MATCHES "^(pairs|persistent)$")
+  if(batch_mode MATCHES "^(pairs|persistent|partial)$")
    target_compile_definitions(codec_${kind} PRIVATE LUM_DECODER_SYNTHESIS_PAIRS=1)
+  endif()
+  if(batch_mode STREQUAL "partial")
+   target_compile_definitions(codec_${kind} PRIVATE LUM_DECODER_SYNTHESIS_PARTIAL=1)
   endif()
   if(batch_mode STREQUAL "persistent")
    foreach(target lab-${kind} codec-trace-${kind} itu-annex-a-${kind})

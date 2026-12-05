@@ -18,25 +18,28 @@ def run(binary, **options):
     return next(event for event in events if event['type'] == 'result')
 
 
-def check_decoder_occupancy(binary):
+def check_decoder_occupancy(binary, partial=False):
     # One second gives 50 packets per channel and two codec frames per packet.
     # Aligned has three groups of eight. Staggered has 16 single and four double phases.
-    for traffic, planned in (
-        ('aligned', [0, 0, 0, 0, 0, 0, 0, 0, 300]),
-        ('staggered', [0, 1600, 400, 0, 0, 0, 0, 0, 0]),
-    ):
-        result = run(binary, calls=24, direction='decode', mode='realtime',
+    cases = [('aligned', 24, [0, 0, 0, 0, 0, 0, 0, 0, 300]),
+             ('staggered', 24, [0, 1600, 400, 0, 0, 0, 0, 0, 0])]
+    if partial:
+        cases.append(('staggered', 120, [0, 0, 0, 0, 0, 0, 2000, 0, 0]))
+    for traffic, calls, planned in cases:
+        result = run(binary, calls=calls, direction='decode', mode='realtime',
                      ptime=20, batch=8, traffic=traffic)
         actual = result['decoder_batch_hist']
         assert result['decoder_planned_batch_hist'] == planned, result
         # CI can lose paced work, but completed batches must preserve the planned grouping.
         assert all(done <= total for done, total in zip(actual, planned, strict=True)), result
-        assert result['expected_packets'] == result['packets'] + result['missing'] == 1200, result
+        assert result['expected_packets'] == result['packets'] + result['missing'] == calls * 50, result
         frames = sum(width * count for width, count in enumerate(actual))
         assert frames == result['decodes'] == 2 * result['packets'], result
         assert result['decoder_full_batches'] == actual[8], result
         assert result['decoder_batches'] == sum(actual), result
-        simd = actual[8] if result['decoder_simd_available'] else 0
+        min_width = (4 if partial else 8) if result['decoder_simd_available'] else 0
+        assert result.get('decoder_simd_min_width', min_width) == min_width, result
+        simd = sum(actual[min_width:]) if min_width else 0
         assert result['decoder_simd_batches'] == simd, result
         assert result['decoder_scalar_batches'] + simd == sum(actual), result
         if not result['missing']:
@@ -85,3 +88,5 @@ if __name__ == '__main__':
     main(Path(sys.argv[1]).resolve())
     if len(sys.argv) > 2:
         check_decoder_occupancy(Path(sys.argv[2]).resolve())
+    if len(sys.argv) > 3:
+        check_decoder_occupancy(Path(sys.argv[3]).resolve(), partial=True)

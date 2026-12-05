@@ -47,6 +47,7 @@ jobs:
           --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
           --family fixed-g1-rcm --family postfilter-residual-avx2 --family postfilter-residual-avx2-pairs
           --family fixed-wrap-decoder-pairs --family pulse-pairs-fused-decoder-persistent-residual
+          --family postfilter-residual-avx2-partial
           --characterize-approximate
       - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
@@ -59,7 +60,7 @@ jobs:
       - name: Metrics, backend and export
         run: |
           cmake --build build/ci/build --target lab-baseline --parallel 2
-          python3 tests/bench_metrics.py build/ci/build/bin/lab-baseline build/ci/build/bin/lab-decoder-batch-avx2-persistent-o3
+          python3 tests/bench_metrics.py build/ci/build/bin/lab-baseline build/ci/build/bin/lab-decoder-batch-avx2-persistent-o3 build/ci/build/bin/lab-postfilter-residual-avx2-partial-o3
           python3 -m unittest discover -s tests -p 'test_*.py'
 
   windows:
@@ -89,9 +90,10 @@ jobs:
           --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
           --family fixed-g1-rcm --family postfilter-residual-avx2 --family postfilter-residual-avx2-pairs
           --family fixed-wrap-decoder-pairs --family pulse-pairs-indexed-target-decoder-persistent-residual
+          --family postfilter-residual-avx2-partial
           --characterize-approximate
       - name: Metrics, backend and export
         run: |
           cmake --build build/ci/build --target lab-baseline --parallel 2
-          python tests/bench_metrics.py build/ci/build/bin/lab-baseline.exe build/ci/build/bin/lab-decoder-batch-avx2-persistent-o3.exe
+          python tests/bench_metrics.py build/ci/build/bin/lab-baseline.exe build/ci/build/bin/lab-decoder-batch-avx2-persistent-o3.exe build/ci/build/bin/lab-postfilter-residual-avx2-partial-o3.exe
           python -m unittest discover -s tests -p 'test_*.py'

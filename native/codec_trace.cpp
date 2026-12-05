@@ -66,6 +66,8 @@ using Decoder = std::unique_ptr<bcg729DecoderChannelContextStruct, decltype(&clo
 
 #ifdef LAB_DECODER_BATCH
 std::size_t full_decoder_batches = 0;
+std::size_t avx2_decoder_batches = 0;
+std::size_t partial_avx2_decoder_batches = 0;
 std::size_t checked_decoder_states = 0;
 #ifdef LAB_DECODER_PERSISTENT
 std::size_t cached_decoder_batches = 0;
@@ -222,6 +224,10 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
 #endif
         const auto decode_pending = [&] {
             if (reverse_lanes) std::reverse(pending.begin(), pending.begin() + active);
+            if (lum_decode_batch_uses_simd(active)) {
+                ++avx2_decoder_batches;
+                partial_avx2_decoder_batches += active < pending.size();
+            }
 #ifdef LAB_DECODER_PERSISTENT
             cached_decoder_batches += lum_decode_active_batch_cached(pending.data(), active, &decoder_history.at(group_index++));
 #else
@@ -296,7 +302,8 @@ int main(int argc, char** argv) {
         if (argc == 4) states.close();
 #ifdef LAB_DECODER_BATCH
         std::cout << "full decoder batches: " << full_decoder_batches << '\n';
-        std::cout << "decoder AVX2 batches: " << (lum_decode_batch_has_avx2() ? full_decoder_batches : 0) << '\n';
+        std::cout << "decoder AVX2 batches: " << avx2_decoder_batches << '\n';
+        std::cout << "decoder partial AVX2 batches: " << partial_avx2_decoder_batches << '\n';
         std::cout << "decoder states checked: " << checked_decoder_states << '\n';
 #ifdef LAB_DECODER_PERSISTENT
         std::cout << "decoder cached history hits: " << cached_decoder_batches << '\n';

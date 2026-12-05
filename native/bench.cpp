@@ -721,7 +721,14 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
  for(const auto count:s.decoder_batch_hist)decoder_batches+=count;
  const auto decoder_full_batches=s.decoder_batch_hist[LUM_DECODE_BATCH_WIDTH];
  const bool decoder_simd_available=lum_decode_batch_has_avx2();
- const auto decoder_simd_batches=decoder_simd_available?decoder_full_batches:0;
+ unsigned decoder_simd_min_width=0;
+ uint64_t decoder_simd_batches=0,decoder_simd_frames=0;
+ for(unsigned width=1;width<=LUM_DECODE_BATCH_WIDTH;width++){
+  if(!lum_decode_batch_uses_simd(width))continue;
+  if(!decoder_simd_min_width)decoder_simd_min_width=width;
+  decoder_simd_batches+=s.decoder_batch_hist[width];
+  decoder_simd_frames+=width*s.decoder_batch_hist[width];
+ }
  const auto write_batch_hist=[](const auto& hist){
   std::cout<<"[";
   for(size_t i=0;i<hist.size();i++){
@@ -761,6 +768,8 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
   <<",\"decoder_batches\":"<<decoder_batches<<",\"decoder_full_batches\":"<<decoder_full_batches
   <<",\"decoder_simd_available\":"<<(decoder_simd_available?"true":"false")
   <<",\"decoder_simd_batches\":"<<decoder_simd_batches
+  <<",\"decoder_simd_frames\":"<<decoder_simd_frames
+  <<",\"decoder_simd_min_width\":"<<decoder_simd_min_width
   <<",\"decoder_scalar_batches\":"<<decoder_batches-decoder_simd_batches
 #endif
 #ifdef LAB_DECODER_PERSISTENT

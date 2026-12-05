@@ -55,7 +55,7 @@ def paired(left, right, seed):
     return out
 
 
-def decoder_occupancy_cases(variant, calls):
+def decoder_occupancy_cases(variant, calls, traffic='staggered'):
     builds = {'b1': 'baseline', 'c2': 'decoder-batch-avx2-pairs',
               'c6': 'postfilter-residual-avx2-pairs', 'persistent': 'decoder-batch-avx2-persistent'}
     configs, contrasts = {}, []
@@ -65,7 +65,7 @@ def decoder_occupancy_cases(variant, calls):
             for arm, family in builds.items():
                 name = f'{arm}-{geometry}'
                 configs[name] = dict(binary=f'lab-{family}-{variant}', mode='realtime',
-                                     traffic='staggered', direction='decode', timer='native',
+                                     traffic=traffic, direction='decode', timer='native',
                                      calls=calls, ptime=ptime, batch=batch)
                 if arm != 'b1':
                     contrasts.append((f'b1-{geometry}', name))
@@ -77,11 +77,12 @@ def check_decoder_occupancy(trial, config, metrics, batched):
     ptime, batch = config['ptime'], config['batch']
     start = 1000 * config['warmup']
     end = start + 1000 * config['seconds']
-    channels, extra_phases = divmod(config['calls'], ptime)
+    phases = ptime if config['traffic'] == 'staggered' else 1
+    channels, extra_phases = divmod(config['calls'], phases)
     directions = 2 if config['direction'] == 'both' else 1
     planned = [0] * 9
     packets = 0
-    for phase in range(ptime):
+    for phase in range(phases):
         phase_channels = channels + (phase < extra_phases)
         arrivals = len(range(phase + ((start - phase + ptime - 1) // ptime) * ptime, end, ptime))
         packets += phase_channels * arrivals
@@ -262,6 +263,7 @@ def main():
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
     parser.add_argument('--occupancy-variant', choices=('o3', 'lto', 'native-lto'), default='lto')
     parser.add_argument('--occupancy-calls', type=int, default=200)
+    parser.add_argument('--occupancy-traffic', choices=('aligned', 'staggered'), default='staggered')
     parser.add_argument('--output', type=Path, default=Path('results'))
     parser.add_argument('--source-metadata', type=Path, help='Source manifest for an exported tree without Git')
     args = parser.parse_args()
@@ -284,7 +286,7 @@ def main():
 
     machine = json.loads(subprocess.check_output([binary('lab-baseline'), '--info'], text=True))
     if occupancy:
-        configs, contrasts = decoder_occupancy_cases(args.occupancy_variant, args.occupancy_calls)
+        configs, contrasts = decoder_occupancy_cases(args.occupancy_variant, args.occupancy_calls, args.occupancy_traffic)
     else:
         configs, contrasts = cases(args.group, machine)
     variants = {'o3': 'baseline-o3', 'lto': 'baseline-lto-control', 'native-lto': 'baseline-native-lto'}

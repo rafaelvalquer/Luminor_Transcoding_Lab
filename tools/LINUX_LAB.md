@@ -80,6 +80,8 @@ Nos alvos com decoder em lote, `decoder_batch_hist` conta lotes concluídos por 
 
 `decoder_simd_batches` conta os lotes de oito lanes executados com AVX2 disponível. `decoder_scalar_batches` inclui lotes parciais e execuções de builds ou CPUs sem o kernel AVX2. `timer_fallbacks` continua medindo somente o temporizador. Para observar ocupação com pacing, combine `--mode realtime` e `--traffic staggered` e controle `--batch`, `--calls` e `--ptime`. As fases escalonadas são fixas, com intervalos de 1 ms.
 
+No runner, `--occupancy-traffic aligned` concentra todos os pacotes da rodada na mesma fase e serve de controle para o tráfego escalonado. Use o mesmo arquivo G.729 e os mesmos casos ao comparar as distribuições.
+
 A grade pareada usa as mesmas chegadas para B1, C2 (`decoder-batch-avx2-pairs`), C6 (`postfilter-residual-avx2-pairs`) e o decoder persistente. Após compilar e validar esses alvos e `lab-baseline`, forneça o corpus G.729 congelado e escolha a variante de compilação correspondente ao controle da arquitetura.
 
 ```powershell

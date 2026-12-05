@@ -6,4 +6,19 @@ Cada par de multiplicações AVX2 agrega taps do mesmo canal. As pistas de preen
 
 O gate registra lotes AVX2 totais e parciais efetivamente executados no trace exato. Compare com `postfilter-residual-avx2-pairs` na mesma compilação. O teste de 120 chamadas a 20 ms com fases escalonadas prevê grupos de seis lanes. Use `--occupancy-partial` no runner para medir a fração de quadros SIMD em lotes com ocupação real. Registre CPU, P99, P999 e prazos por geometria. O custo de zerar as pistas ociosas faz parte do contraste.
 
-Builds e medições da variante continuam pendentes.
+## Triagem Ryzen Native+LTO
+
+O trace de `1d5c733` igualou PCM, bitstream e 41.438.208 bytes de estado de bcg729 nos 21.504 quadros. O braço parcial executou 2.773 lotes AVX2, dos quais 1.148 parciais. C6 executou os mesmos 1.625 lotes completos. O teste de geometria confirmou a execução SIMD em grupos de seis.
+
+Com 200 chamadas, um worker fixo e três repetições de 3 s por cenário, as frações de quadros com síntese SIMD foram:
+
+| Chegadas | Ptime | Limite | C6 | Variante parcial |
+|---|---:|---:|---:|---:|
+| Escalonadas | 20 ms | 4 | 0% | 80% |
+| Escalonadas | 20 ms | 8 | 80% | 80% |
+| Escalonadas | 30 ms | 4 | 0% | 60% |
+| Escalonadas | 30 ms | 8 | 0% | 100% |
+| Alinhadas | 20 ou 30 ms | 4 | 0% | 100% |
+| Alinhadas | 20 ou 30 ms | 8 | 100% | 100% |
+
+Os 48 ensaios entregaram todos os pacotes. Uma rodada C6 escalonada de 20 ms com limite 8 registrou 40 atrasos. Na geometria escalonada de 30 ms e limite 8, o P99 mediano passou de 3,0 para 2,5 ms. A CPU do worker tem baixa resolução nessa janela de baixa ocupação. A medição de throughput deve isolar o custo de preencher as pistas e o efeito sob uso contínuo do kernel. [Gate e ensaios](evidence/exp-090-paced-partial.zip)

@@ -308,12 +308,31 @@ _Static_assert(L_SUBFRAME == 40 && NB_LSP_COEFF == 10, "unexpected residual filt
 
 ''' + after)
 
+def add_postfilter_stage_profile(source):
+    stages = (
+        ('\t/*** Compute the residual signal as described', 'P_PF_RESIDUAL'),
+        ('\t/*** Compute the maximum correlation on scaledResidualSignal', 'P_PF_DELAY_SEARCH'),
+        ('\t/*** Compute the signal energy', 'P_PF_ENERGY'),
+        ('\t/* eq78:', 'P_PF_LONG_TERM'),
+        ('\t/* Tilt Compensation Filter', 'P_PF_TILT'),
+        ('\t/* synthesis filter 1/', 'P_PF_SHORT_TERM'),
+        ('\t/* Adaptive Gain Control spec A.4.2.4', 'P_PF_GAIN'),
+        ('\t/* shift buffers if needed */', 'P_PF_HISTORY'),
+    )
+    for index, (anchor, phase) in enumerate(stages):
+        # Every transition closes the previous nested interval before starting the next.
+        action = '\tLumScope stage;' if index == 0 else '\tlum_exit(&stage);'
+        source = replace(source, anchor, f'#ifdef LUM_POSTFILTER_STAGES\n{action}\n'
+                         f'\tlum_enter(&stage, {phase});\n#endif\n{anchor}')
+    return replace(source, '\treturn;\n}', '#ifdef LUM_POSTFILTER_STAGES\n\tlum_exit(&stage);\n#endif\n\treturn;\n}')
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
     shutil.copytree(base, tree)
     postfilter = tree / 'src' / 'postFilter.c'
-    postfilter.write_text(add_postfilter_residual(postfilter.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
+    source = add_postfilter_residual(postfilter.read_text(encoding='utf-8'))
+    postfilter.write_text(add_postfilter_stage_profile(source), encoding='utf-8', newline='\n')
     replacements = {
         'adaptativeCodebookSearch.c': [
             ('MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j])',

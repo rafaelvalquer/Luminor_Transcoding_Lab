@@ -14,7 +14,8 @@ int32_t luminor_dot32(const int16_t *a,const int16_t *b,int n);
 int32_t luminor_pitch_dot(const int16_t *a,const int16_t *b);
 int32_t luminor_q12_dot(const int16_t *a,const int32_t *b,int n);
 enum { P_ENCODE,P_DECODE,P_G711_IN,P_G711_OUT,P_PREP,P_WINDOW,P_LPC_SIMD,P_TRANSPOSE,P_LPC,P_LSP_CONV,P_LSP_QUANT,P_WEIGHTED,P_PITCH,P_PITCH_CORR,P_ADAPTIVE,P_GAIN_ADAPT,P_FIXED,P_PHI,P_GAIN_QUANT,P_SYNTH,P_PREPROCESS,P_POSTFILTER,P_POSTPROCESS,P_SCHED_WAIT,P_SCHED,P_LEVINSON,P_CORRELATE,P_PHI_DIAGONAL,
-       P_SOA_WINDOW,P_SOA_CORR,P_SOA_STATE,P_SOA_SCATTER,P_COUNT };
+       P_SOA_WINDOW,P_SOA_CORR,P_SOA_STATE,P_SOA_SCATTER,
+       P_PF_RESIDUAL,P_PF_DELAY_SEARCH,P_PF_ENERGY,P_PF_LONG_TERM,P_PF_TILT,P_PF_SHORT_TERM,P_PF_GAIN,P_PF_HISTORY,P_COUNT };
 extern const char *const lum_profile_names[P_COUNT];
 typedef struct {uint64_t ns[P_COUNT], calls[P_COUNT], inclusive_ns[P_COUNT];} LumProfile;
 typedef struct {int id;uint64_t start, child;void *parent;} LumScope;

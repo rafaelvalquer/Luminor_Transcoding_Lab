@@ -10,5 +10,5 @@
 | P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused | Avaliar poda de passagem completa com limite seguro |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Sem capacidade confirmada | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
-| P9 | RTPengine isolado | Loopback concluído | Mesma revisão Debian e flags em todos os braços, pacing e carga |
+| P9 | RTPengine isolado | Loopback concluído | A/B/C/D e rollback iguais com revisão Debian comum. Medir carga, SRTP e integração do decoder em lote |
 | — | Prefixos Phi densos com extração por lane | Rejeitada | Retomar apenas com outra hipótese de armazenamento e artefatos reproduzíveis |

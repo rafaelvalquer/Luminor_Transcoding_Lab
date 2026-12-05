@@ -62,6 +62,9 @@ jobs:
           ${{ matrix.cc }} -O1 -g -Inative -fsanitize=address,undefined \
             -fno-sanitize-recover=all tests/postfilter_residual_test.c -o build/residual-check
           build/residual-check
+          ${{ matrix.cc }} -O1 -g -Inative -fsanitize=address,undefined \
+            -fno-sanitize-recover=all tests/postfilter_agc_test.c -o build/agc-check
+          build/agc-check
       - name: Metrics, backend and export
         run: |
           cmake --build build/ci/build --target lab-baseline --parallel 2
@@ -102,6 +105,10 @@ jobs:
           --family pulse-pairs-indexed-target-decoder-short-term-partial-residual
           --family fixed-g1-rcm-n5
           --characterize-approximate
+      - name: Postfilter AGC oracle
+        run: |
+          gcc -O2 -Inative tests/postfilter_agc_test.c -o build/agc-check.exe
+          build/agc-check.exe
       - name: Metrics, backend and export
         run: |
           cmake --build build/ci/build --target lab-baseline --parallel 2

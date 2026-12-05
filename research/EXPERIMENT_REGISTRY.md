@@ -30,8 +30,9 @@
 | EXP-091 | `codex/v061-exp091` | Síntese de curto prazo do pós-filtro | [Gate e contrastes](../experiments/EXP-091-batched-postfilter-synthesis.md). Gate O3 e Native+LTO passou. Redução de CPU no Ryzen de 11,41% em decode e 1,51% no bidirecional contra o braço em pares |
 | EXP-092 | `c665bde` | Matemática e encoder | [Limite por passagem](../experiments/EXP-092-whole-pass-bound.md). Exatidão conferida e descarte previsto abaixo de 0,34% em voz real |
 | EXP-093 | `7c4bf45` | Compiladores e Xeon | Matriz GCC com avaliação EN e treino PT separados, em execução |
-| EXP-094 | `codex/v061-exp094` | Síntese de curto prazo em lotes parciais | [Protótipo e contrastes](../experiments/EXP-094-partial-postfilter-synthesis.md). Validação executada pendente |
-| EXP-095 | `codex/v061-exp095` | Escalonamento multicore | [Fases dos workers](../experiments/EXP-095-worker-phase-offsets.md). Distribuição submilissegundo, contraste pendente |
-| EXP-096 | `6d6eb92` | Matemática e qualidade | [Fixed-G1-RCM N=5](../experiments/EXP-096-fixed-g1-rcm-n5.md). Família e oráculo preparados, resultados pendentes |
+| EXP-094 | `codex/v061-exp094` | Síntese de curto prazo em lotes parciais | [Protótipo e contrastes](../experiments/EXP-094-partial-postfilter-synthesis.md). Gate O3 passou nas três plataformas. Desempenho pendente |
+| EXP-095 | `codex/v061-exp095` | Escalonamento multicore | [Fases dos workers](../experiments/EXP-095-worker-phase-offsets.md). Gate de contagem e checksum passou no CI. Contraste sob carga pendente |
+| EXP-096 | `6d6eb92` | Matemática e qualidade | [Fixed-G1-RCM N=5](../experiments/EXP-096-fixed-g1-rcm-n5.md). Caracterização e oráculo passaram no CI. Voz e interoperabilidade pendentes |
+| EXP-097 | `codex/v061-exp097` | Recorrência de ganho do pós-filtro | [Primitiva e oráculo](../experiments/EXP-097-postfilter-agc-recurrence.md). Oráculo passou em GCC, Clang e MinGW. Primitiva isolada |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

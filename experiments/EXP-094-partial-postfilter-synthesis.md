@@ -24,4 +24,4 @@ python tools/measure_research.py decoder-occupancy --build-dir BUILD --environme
 
 O gate compara PCM, bitstream e estado quadro a quadro. Em host AVX2, exige contagens de síntese de curto prazo realmente executada em lotes completos e parciais. O contador de ocupação do benchmark identifica o despacho da primeira síntese e a distribuição de largura. O trace mede separadamente o despacho do pós-filtro, que depende também do limite dos coeficientes.
 
-Protótipo inspecionado estaticamente. Build, gates executados e medições pendentes no commit do experimento.
+O snapshot `708107c` passou nos gates O3 de Linux GCC, Linux Clang e Windows MinGW. A campanha de desempenho e a equivalência em voz real seguem pendentes. [CI](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47520342965)

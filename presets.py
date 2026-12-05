@@ -13,9 +13,14 @@ RESEARCH_ENGINES = {
  'pulse-pairs-bounded-lto': ('pulse-pairs-bounded-lto', 'Poda exata de linhas', 'experimental'),
  'decoder-batch-avx2-pairs-lto': ('decoder-batch-avx2-pairs-lto', 'Decoder AVX2 em pares', 'experimental'),
  'decoder-batch-avx2-persistent-lto': ('decoder-batch-avx2-persistent-lto', 'Decoder AVX2 com histórico persistente', 'experimental'),
+ 'pulse-pairs-fused-decoder-pairs-residual-lto': ('pulse-pairs-fused-decoder-pairs-residual-lto', 'Fused, síntese em pares e resíduo AVX2', 'experimental'),
+ 'pulse-pairs-indexed-target-decoder-pairs-native-lto': ('pulse-pairs-indexed-target-decoder-pairs-native-lto', 'Indexed Target e síntese em pares', 'experimental'),
+ 'postfilter-residual-avx2-pairs-native-lto': ('postfilter-residual-avx2-pairs-native-lto', 'Resíduo AVX2 e síntese em pares', 'experimental'),
+ 'postfilter-residual-avx2-short-term-native-lto': ('postfilter-residual-avx2-short-term-native-lto', 'Síntese de curto prazo do pós-filtro', 'experimental'),
 }
-def preset(id,name,description,engines,**kwargs):
- c={**BASE,**kwargs,'engines':engines}; c['max_calls']=kwargs.get('max_calls',c['calls']);return {'id':id,'name':name,'description':description,'config':c}
+def preset(id,name,description,engines,*,matched=False,**kwargs):
+ c={**BASE,**kwargs,'engines':engines}; c['max_calls']=kwargs.get('max_calls',c['calls'])
+ return {'id':id,'name':name,'description':description,'config':c,**({'matched':True} if matched else {})}
 PRESETS=[
  preset('quick','01 · Triagem rápida','Encoder, baseline e novos hotspots. Sem agendamento.',SHORT,seconds=10,warmup=2,repeat=2),
  preset('encoder','02 · Encoder — completo','Compara todos os backends, inclusive LPC da v0.1.',CORE),
@@ -33,6 +38,15 @@ PRESETS=[
  preset('exp-decoder','Decoder em lote v0.6','Controle LTO portátil e síntese em pares com ou sem histórico persistente.',
         ['baseline-lto-control','decoder-batch-avx2-pairs-lto','decoder-batch-avx2-persistent-lto'],
         direction='decode',seconds=5,warmup=2,repeat=10),
+ preset('exp-xeon-c7','Composição C7 do Xeon','Triagem bidirecional com LTO portátil e um núcleo físico.',
+        ['baseline-lto-control','pulse-pairs-fused-decoder-pairs-residual-lto'],
+        matched=True,affinity_policy='physical',direction='both',seconds=5,warmup=2,repeat=10),
+ preset('exp-ryzen-c4','Composição C4 do Ryzen','Triagem bidirecional com Native+LTO e um núcleo físico.',
+        ['baseline-native-lto','pulse-pairs-indexed-target-decoder-pairs-native-lto'],
+        matched=True,affinity_policy='physical',direction='both',seconds=5,warmup=2,repeat=10),
+ preset('exp-postfilter-short-term','Síntese de curto prazo no pós-filtro','Contraste em decode Native+LTO com resíduo e síntese LPC em pares no controle.',
+        ['postfilter-residual-avx2-pairs-native-lto','postfilter-residual-avx2-short-term-native-lto'],
+        matched=True,affinity_policy='physical',direction='decode',seconds=5,warmup=2,repeat=10),
  preset('pcmu','12 · Validação PCMU','Verifica segunda lei G.711 sob carga.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],law='pcmu',direction='both'),
  preset('silence','13 · Silêncio (VAD off)','Áudio zero; processamento continua ativo.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],audio='silence',direction='both'),
  *[preset(f'cores{n}',f'14 · Escala {n} workers',f'Throughput bidirecional com {n} workers.', ['baseline','avx2-combined','avx2-combined-multi','avx2-auto'],workers=n,calls=200*n,direction='both') for n in (1,2,4,8,16)],
@@ -49,4 +63,5 @@ SUITES += [
  {'id':'integrity','name':'Integridade das medições','ids':[p['id'] for p in PRESETS if p['id'].startswith('integrity-')]},
  {'id':'topology','name':'Topologia e afinidade','ids':[p['id'] for p in PRESETS if p['id'].startswith('topology-')]},
  {'id':'v06','name':'Experimentos v0.6','ids':['exp-codebook','exp-decoder']},
+ {'id':'v061','name':'Contrastes exatos v0.6.1','ids':['exp-xeon-c7','exp-ryzen-c4','exp-postfilter-short-term']},
 ]

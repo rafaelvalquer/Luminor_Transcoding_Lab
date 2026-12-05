@@ -52,7 +52,7 @@ def available_engines(i,profile=False):
     available=[k for k,v in BACKENDS.items() if k not in RESEARCH_ENGINES and statuses.get(k)=='passed' and (not k.startswith('avx2') or i.get('avx2')) and (not profile or k in CORE) and binary('lab-profile' if profile and k=='baseline' else 'lab-candidate-profile' if profile else v).is_file()]
     if not profile:
         available.extend(name for name,row in i.get('research',{}).items() if row['ready']
-                         and (not name.startswith(('decoder-batch-avx2-','pulse-pairs-')) or i.get('avx2')))
+                         and (not name.startswith(('decoder-batch-avx2-','pulse-pairs-','postfilter-residual-avx2-')) or i.get('avx2')))
     return available
 def clock_snapshot():
     # Firmware/OS reported current MHz, not measured hardware effective frequency.
@@ -366,7 +366,7 @@ def resolve_suite(raw,i):
         if d['workers']>min(64,i['logical_cpus'],os.cpu_count() or 1):skipped.append(p['name']+': CPUs insuficientes');continue
         available=available_engines(i,d['profile']);not_available=[k for k in d['engines'] if k not in available];d['engines']=[k for k in d['engines'] if k in available]
         if not_available:skipped.append(p['name']+': indisponíveis '+', '.join(not_available))
-        if not d['engines']:continue
+        if not d['engines'] or (p.get('matched') and not_available):continue
         c=validate(d);tasks.append({'name':p['name'],'preset_id':pid,'run_id':uuid.uuid4().hex,'config':c})
     if not tasks:raise ValueError('Nenhum preset executável nesta máquina. Verifique o setup.')
     return tasks,skipped

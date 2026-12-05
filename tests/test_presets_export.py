@@ -14,6 +14,17 @@ class PresetTests(unittest.TestCase):
   with patch('server.available_engines',return_value=['baseline','avx2-pitch']),patch('server.os.cpu_count',return_value=2):
    tasks,skipped=server.resolve_suite({'ids':['quick','cores16','encoder'],'overrides':{'seconds':2,'repeat':1}},i)
   self.assertEqual(len(tasks),2);self.assertEqual(tasks[0]['config']['engines'],['baseline','avx2-pitch']);self.assertEqual(tasks[0]['config']['seconds'],2);self.assertTrue(skipped);self.assertNotEqual(tasks[0]['run_id'],tasks[1]['run_id'])
+ def test_matched_research_preset_requires_both_builds(self):
+  request={'ids':['exp-ryzen-c4']}
+  target=presets.BY_ID['exp-ryzen-c4']['config']['engines']
+  machine={'logical_cpus':2,'avx2':True}
+  with patch('server.available_engines',return_value=target[:1]):
+   with self.assertRaisesRegex(ValueError,'Nenhum preset executável'):
+    server.resolve_suite(request,machine)
+  with patch('server.available_engines',return_value=target):
+   tasks,skipped=server.resolve_suite(request,machine)
+  self.assertEqual(tasks[0]['config']['engines'],target)
+  self.assertEqual(skipped,[])
  def test_queue_rotation(self):
   c=server.validate({'engines':['baseline','scalar','avx2-pitch'],'repeat':3,'calls':10});seen=[];server.CANCEL.clear()
   with patch('server.run_one',side_effect=lambda c,e,n,r,*args:seen.append((r,e))):server.execute_case(c,'test','suite','preset')

@@ -25,7 +25,7 @@ A build limpa `92ea296` reproduziu 21.504 quadros e 41.438.208 bytes de estado c
 | Braço | CPU encode µs/quadro | CPU decode µs/quadro | CPU bidirecional µs/quadro | Vazão bidirecional quadros/s | Economia pareada bidirecional vs B1 |
 |---|---:|---:|---:|---:|---:|
 | B1 | 19,760 | 4,456 | 12,218 | 81.836 | Referência |
-| C1 | 18,794 | 4,455 | 11,724 | 85.281 | 4,03% |
+| C1 | 18,794 | 4,454 | 11,724 | 85.281 | 4,03% |
 | C2 | | 4,111 | 12,029 | 83.112 | 1,36% |
 | C3 | | 4,165 | 12,087 | 82.721 | 0,91% |
 | C4 | 18,695 | 4,110 | 11,511 | 86.854 | 5,70% |
@@ -33,6 +33,6 @@ A build limpa `92ea296` reproduziu 21.504 quadros e 41.438.208 bytes de estado c
 | C6 | | 3,830 | 11,886 | 84.119 | 2,60% |
 | C7 | 18,706 | 3,816 | 11,331 | 88.238 | 7,14% |
 | C8 | 18,722 | 3,779 | 11,318 | 88.338 | 7,39% |
-| fixed-wrap e pares | | 4,116 | 11,984 | 83.423 | 1,72% |
+| fixed-wrap e pares | | 4,115 | 11,984 | 83.423 | 1,72% |
 
 Cada rodada mediu 5 s depois de 2 s de aquecimento, com afinidade na CPU lógica 0 e inversão de ordem. C8 economizou 15,26% de CPU no decode. A diferença bidirecional entre C7 e C8 foi menor que a diferença entre ambos e B1. A confirmação deve medir os três braços juntos em dez rodadas de 120 s. [Dados brutos e manifestos](evidence/exp-083-xeon-triage.zip)

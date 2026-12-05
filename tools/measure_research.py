@@ -234,6 +234,8 @@ def cases(group, machine):
                    for variant, _ in decoder_variants]
                 + [(f'postfilter-residual-avx2-{variant}', f'postfilter-residual-avx2-pairs-{variant}')
                    for variant, _ in decoder_variants]
+                + [(f'postfilter-residual-avx2-pairs-{variant}', f'postfilter-residual-avx2-partial-{variant}')
+                   for variant, _ in decoder_variants]
                 + [(f'decoder-batch-scalar-{variant}', f'decoder-batch-avx2-{variant}')
                    for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-{variant}', f'decoder-batch-avx2-pairs-{variant}')
@@ -270,6 +272,7 @@ def main():
     parser.add_argument('--case', action='append', help='Repeat to select individual scenarios')
     parser.add_argument('--direction', choices=('encode', 'decode', 'both'), help='override the benchmark direction')
     parser.add_argument('--matrix-workers', type=int, choices=(1, 2), help='override the compiler matrix placement')
+    parser.add_argument('--matrix-batch', type=int, choices=range(1, 9), help='set the compiler matrix batch limit')
     parser.add_argument('--soa-control', choices=('lab-lto', 'lab-baseline-lto'), default='lab-lto')
     parser.add_argument('--occupancy-variant', choices=('o3', 'lto', 'native-lto'), default='lto')
     parser.add_argument('--occupancy-calls', type=int, default=200)
@@ -284,8 +287,8 @@ def main():
         parser.error(f'WAV not found: {args.wav}')
     if args.wav_spread and not args.wav:
         parser.error('--wav-spread requires --wav')
-    if args.matrix_workers and args.group != 'compiler':
-        parser.error('--matrix-workers requires the compiler experiment')
+    if (args.matrix_workers or args.matrix_batch) and args.group != 'compiler':
+        parser.error('--matrix-workers and --matrix-batch require the compiler experiment')
     occupancy = args.group == 'decoder-occupancy'
     if occupancy and (not args.decode_input or args.direction == 'encode' or not 1 <= args.occupancy_calls <= 20000):
         parser.error('decoder-occupancy requires --decode-input, decode/both and 1 to 20000 calls')
@@ -416,6 +419,8 @@ def main():
                 if args.matrix_workers:
                     config.update(workers=args.matrix_workers, calls=200 * args.matrix_workers,
                                   affinity='smt' if args.matrix_workers == 2 else 'physical')
+                if args.matrix_batch:
+                    config['batch'] = args.matrix_batch
                 exe = config.pop('binary', 'lab-baseline')
                 command = [str(binary(exe))]
                 for key, value in config.items():
@@ -442,9 +447,10 @@ def main():
                     if workers[0]['cpu_id'] != occupancy_cpu_id:
                         raise RuntimeError(f'{trial_id}: CPU changed within the occupancy experiment')
                     check_decoder_occupancy(trial_id, config, metrics, batched=not name.startswith('b1-'))
-                if name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
+                if config['batch'] >= 8 and name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
                     raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
-                if name.startswith('decoder-batch-avx2-persistent-') and not metrics.get('decoder_cached_history_hits'):
+                if (config['batch'] >= 8 and name.startswith('decoder-batch-avx2-persistent-')
+                        and not metrics.get('decoder_cached_history_hits')):
                     raise RuntimeError(f'{trial_id}: no decoder history was reused between batches')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):

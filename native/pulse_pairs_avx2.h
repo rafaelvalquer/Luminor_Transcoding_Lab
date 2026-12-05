@@ -76,7 +76,8 @@ static inline LumPulseWinner lum_pulse_pairs_search(const int16_t row_corr[8], c
                                                    const int32_t row_energy[8], const int32_t col_energy[8],
                                                    const int32_t block[8][8], int row_start, int col_start,
                                                    LumPulseWinner best, int use_first_contender,
-                                                   const LumPulseRange phi_ranges[8], unsigned *rows_pruned)
+                                                   const LumPulseRange phi_ranges[8], unsigned *rows_pruned,
+                                                   int positive_energies)
 {
     LumPulseRange corr_range = {INT32_MAX, INT32_MIN};
     LumPulseRange energy_range = {INT32_MAX, INT32_MIN};
@@ -103,7 +104,8 @@ static inline LumPulseWinner lum_pulse_pairs_search(const int16_t row_corr[8], c
             _mm256_add_epi32(col_base, _mm256_loadu_si256((const __m256i *)block[row])));
 
         unsigned contenders = 0xff;
-        const int filtered = best.energy > 0 && _mm256_movemask_epi8(_mm256_cmpgt_epi32(energy, zero)) == -1;
+        const int filtered = positive_energies ||
+            (best.energy > 0 && _mm256_movemask_epi8(_mm256_cmpgt_epi32(energy, zero)) == -1);
         if (filtered) {
             const __m256i previous_energy = _mm256_set1_epi32(best.energy);
             const __m256i previous_square = _mm256_set1_epi32(best.square);
@@ -154,7 +156,21 @@ static inline LumPulseWinner lum_pulse_pairs_avx2(const int16_t row_corr[8], con
                                                  LumPulseWinner best, int use_first_contender)
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                  best, use_first_contender, 0, 0);
+                                  best, use_first_contender, 0, 0, 0);
+}
+
+/* The caller certifies every candidate and incumbent energy before entering
+ * this variant. Pass a constant so no per-row certificate branch remains. */
+__attribute__((target("avx2")))
+static inline LumPulseWinner lum_pulse_pairs_gram_avx2(const int16_t row_corr[8], const int16_t col_corr[8],
+    const int32_t row_energy[8], const int32_t col_energy[8], const int32_t block[8][8],
+    int row_start, int col_start, LumPulseWinner best, int positive_energies)
+{
+    if (positive_energies) {
+        return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
+                                      best, 0, 0, 0, 1);
+    }
+    return lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start, best, 0);
 }
 
 __attribute__((target("avx2")))
@@ -164,7 +180,7 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_avx2(const int16_t row_corr
                                                          LumPulseWinner best, const LumPulseRange phi_ranges[8])
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                  best, 0, phi_ranges, 0);
+                                  best, 0, phi_ranges, 0, 0);
 }
 
 #ifdef LUM_PULSE_BOUNDS_COUNTER
@@ -174,7 +190,7 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_count_avx2(const int16_t ro
     LumPulseWinner best, const LumPulseRange phi_ranges[8], unsigned *pruned)
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                  best, 0, phi_ranges, pruned);
+                                  best, 0, phi_ranges, pruned, 0);
 }
 #endif
 

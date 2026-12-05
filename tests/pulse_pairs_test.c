@@ -1,4 +1,5 @@
 #include "pulse_pairs_avx2.h"
+#include "pulse_gram_positive.h"
 #include "fixed_target_avx2.h"
 
 #include <stdio.h>
@@ -49,7 +50,49 @@ static LumPulseWinner count_pruned_rows(const int16_t row_corr[8], const int16_t
                                        const LumPulseRange phi_ranges[8], unsigned *rows_pruned)
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, track, track + 1,
-                                  best, 0, phi_ranges, rows_pruned);
+                                  best, 0, phi_ranges, rows_pruned, 0);
+}
+
+static int check_gram_certificate(void)
+{
+    static const struct {
+        uint64_t total;
+        int16_t first;
+        unsigned scaling;
+        int expected;
+    } cases[] = {
+        {0, 0, 0, 0},
+        {16, 4, 0, 0},
+        {25, 5, 0, 1},
+        {25, -5, 1, 0},
+        {UINT64_C(268435454), 4096, 0, 1},
+        {UINT64_C(268435455), 4096, 0, 0},
+        {UINT64_C(1073741824), INT16_MIN, 3, 1},
+        {UINT64_C(2147483648), INT16_MIN, 3, 0},
+        {UINT64_C(2093796557), INT16_MIN, 3, 1},
+        {UINT64_C(2093796558), INT16_MIN, 3, 0},
+        {UINT64_C(16777216), 4096, 4, 0},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if (lum_pulse_gram_energy_positive(cases[i].total, cases[i].first, cases[i].scaling) != cases[i].expected) {
+            fprintf(stderr, "Gram certificate mismatch at boundary %u\n", i);
+            return 0;
+        }
+    }
+
+    int16_t correlations[40] = {0};
+    for (int i = 2; i < 40; i += 5) correlations[i] = INT16_MIN;
+    LumPulsePair track_peaks[3] = {
+        lum_pulse_top_two(correlations, 2), lum_pulse_top_two(correlations, 3), lum_pulse_top_two(correlations, 4)
+    };
+    if (lum_pulse_gram_tracks_ready(track_peaks)) return 0;
+    correlations[2] = INT16_MAX;
+    track_peaks[0] = lum_pulse_top_two(correlations, 2);
+    if (lum_pulse_gram_tracks_ready(track_peaks)) return 0;
+    correlations[7] = INT16_MAX;
+    track_peaks[0] = lum_pulse_top_two(correlations, 2);
+    return lum_pulse_gram_tracks_ready(track_peaks) &&
+           track_peaks[0].candidates[0].index == 2 && track_peaks[0].candidates[1].index == 7;
 }
 
 static int check_bound_edges(void)
@@ -79,6 +122,7 @@ static int check_bound_edges(void)
         int32_t blocks[2][8][8], row_energy[8], col_energy[8];
         int16_t row_corr[8], col_corr[8];
         LumPulseRange phi_ranges[2][8];
+        int positive = cases[test].start.energy > 0;
         for (int i = 0; i < 8; ++i) {
             row_corr[i] = cases[test].row_corr;
             col_corr[i] = cases[test].col_corr;
@@ -86,6 +130,9 @@ static int check_bound_edges(void)
             col_energy[i] = cases[test].col_energy;
             for (int j = 0; j < 8; ++j) {
                 phi[5 * i][1 + 5 * j] = j == 0 ? cases[test].first_phi : cases[test].phi;
+                const int32_t energy = signed_bits((uint32_t)row_energy[i] + (uint32_t)cases[test].col_energy +
+                                                   (uint32_t)phi[5 * i][1 + 5 * j]);
+                positive &= energy > 0;
             }
         }
         lum_pack_pulse_tracks_with_ranges(phi, blocks, phi_ranges);
@@ -96,6 +143,12 @@ static int check_bound_edges(void)
                                                        0, start, phi_ranges[0], &pruned);
         const LumPulseWinner timed = lum_pulse_pairs_bounded_avx2(row_corr, col_corr, row_energy, col_energy,
                                                                   blocks[0], 0, 1, start, phi_ranges[0]);
+        const LumPulseWinner gram = lum_pulse_pairs_gram_avx2(row_corr, col_corr, row_energy, col_energy,
+                                                             blocks[0], 0, 1, start, positive);
+        if (!same_winner(gram, expected)) {
+            fprintf(stderr, "Gram-positive pair search mismatch on %s\n", cases[test].name);
+            return 0;
+        }
         if (!same_winner(actual, expected) || !same_winner(timed, expected) || pruned != cases[test].pruned) {
             fprintf(stderr, "Bound mismatch on %s: pruned %u, expected %u\n", cases[test].name, pruned,
                     cases[test].pruned);
@@ -111,7 +164,7 @@ int main(void)
         puts("SKIP AVX2 unavailable");
         return 0;
     }
-    if (!check_bound_edges()) return 1;
+    if (!check_gram_certificate() || !check_bound_edges()) return 1;
     unsigned rows_pruned = 0;
     uint32_t random = 174, target_random = 287;
     for (int trial = 0; trial < 4096; ++trial) {
@@ -170,6 +223,13 @@ int main(void)
                                                              &rows_pruned);
             if (!same_winner(bounded, expected)) {
                 fprintf(stderr, "Bounded pair search mismatch in trial %d, track %d\n", trial, track);
+                return 1;
+            }
+            const int positive = trial % 2 == 0 && trial >= 4;
+            const LumPulseWinner gram = lum_pulse_pairs_gram_avx2(row_corr, col_corr, row_energy, col_energy,
+                                                                  blocks[track], track, track + 1, start, positive);
+            if (!same_winner(gram, expected)) {
+                fprintf(stderr, "Gram-positive pair search mismatch in trial %d, track %d\n", trial, track);
                 return 1;
             }
         }

@@ -38,3 +38,11 @@ A poda exata descartou 22,07% a 25,14% das linhas nos corpora de voz. No Xeon, a
 No Ryzen, Indexed Target escalou 14,29× em 16 núcleos físicos e 16,57× com 32 workers. O piloto RTPengine confirmou a troca da biblioteca e o rollback em contêiner. O bitstream G.729 da build upstream com LTO divergiu do pacote Debian. [EXP-078](experiments/EXP-078-ryzen-ccd-smt.md) · [EXP-080](experiments/EXP-080-rtpengine-loopback-abi.md)
 
 O histórico persistente passou no gate exato, com evidência de economia em decode e efeito bidirecional inconclusivo no Ryzen. O resíduo AVX2 no Xeon economizou 6,57% [6,45%, 6,67%] no braço de decode e 1,05% [−1,53%, 1,34%] no bidirecional, em triagem LTO portátil. Fused e Indexed Target seguem candidatos de suas plataformas, a síntese e o resíduo seguem experimentais, a poda atual fica rejeitada por custo e Fixed-G1-RCM aguarda gates de qualidade. [EXP-079](experiments/EXP-079-decoder-persistent-history.md) · [EXP-081](experiments/EXP-081-postfilter-residual-avx2.md)
+
+## Combinações exatas e ocupação
+
+No Xeon, a confirmação bidirecional de dez rodadas de 120 s mediu 6,90% [6,65%, 7,56%] de economia com C7 e 7,46% [7,05%, 7,77%] com C8. A diferença direta atribuível ao histórico persistente ficou inconclusiva. No Ryzen Windows, a triagem de cinco pares mediu 5,88% para C4 e 5,84% para C7. A confirmação Xeon mede vazão sem pacing. [EXP-083](experiments/EXP-083-combined-exact-engine.md)
+
+No Ryzen, a síntese para lotes parciais cobriu todos os quadros em 30 ms na grade escalonada com limite oito. Em throughput, reduziu CPU de decode em 7,09% (lote quatro) e 8,02% (lote seis) contra a mesma variante com síntese escalar nesses tamanhos. A capacidade sustentável sob carga segue em avaliação. [EXP-089](experiments/EXP-089-paced-decoder-occupancy.md) · [EXP-090](experiments/EXP-090-partial-decoder-synthesis.md)
+
+O certificado de positividade de Gram passou no gate exato e apresentou regressão de CPU na triagem. O perfil do pós-filtro apontou síntese de curto prazo, tilt e controle de ganho como as fases com maior custo instrumentado em inglês, português e ruído. [EXP-082](experiments/EXP-082-pulse-gram-positive.md) · [EXP-085](experiments/EXP-085-postfilter-stage-profile.md)

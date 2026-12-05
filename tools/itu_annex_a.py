@@ -159,6 +159,10 @@ def main():
                     'engine_reference': compare(actual, baseline, frame_bytes) if baseline is not None else None,
                     'sha256': sha256(actual),
                 }
+                certified = re.search(r'^pulse_subframes_offered=(\d+) pulse_subframes_certified=(\d+)$',
+                                      process.stderr, re.MULTILINE)
+                if certified:
+                    matches[engine]['pulse_gram'] = {'offered': int(certified[1]), 'certified': int(certified[2])}
                 if baseline is None:
                     baseline = actual
             report['cases'].append({

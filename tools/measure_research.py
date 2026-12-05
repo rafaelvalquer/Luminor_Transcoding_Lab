@@ -241,7 +241,7 @@ def cases(group, machine):
                                        ('fused', 'first'), ('fused', 'compact'), ('fused', 'indexed'),
                                        ('compact', 'indexed'), ('fused', 'target'), ('fused', 'indexed-target'),
                                        ('indexed', 'indexed-target'), ('target', 'indexed-target'),
-                                       ('fused', 'bounded'))]
+                                       ('fused', 'bounded'), ('fused', 'gram-positive'))]
                 + [('baseline-pgo-lto', case) for case in pitch_pgo]
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
                    for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)]

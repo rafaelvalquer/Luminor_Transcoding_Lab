@@ -186,10 +186,17 @@ _Static_assert(L_SUBFRAME == LUM_PHI_SIZE, "Phi size must match the codec subfra
 #define LUM_PHI_BLOCK_PARAMETER , word32_t (*track_blocks)[8][8]
 #else
 #define LUM_PHI_BLOCK_PARAMETER
+#endif
+#ifdef LUM_PULSE_GRAM_POSITIVE
+#define LUM_PHI_GRAM_PARAMETER , int *positive_energies
+#define LUM_PHI_GRAM_ARGUMENT , &positive_energies
+#else
+#define LUM_PHI_GRAM_PARAMETER
+#define LUM_PHI_GRAM_ARGUMENT
 #endif''')
     signature = 'void computeImpulseResponseCorrelationMatrix(word16_t impulseResponse[], word16_t correlationSignal[], int correlationSignalSign[], word32_t Phi[L_SUBFRAME][L_SUBFRAME])'
     source = replace(source, signature, signature.replace('word32_t Phi[L_SUBFRAME][L_SUBFRAME]',
-                                                          'LUM_PHI_MATRIX LUM_PHI_BLOCK_PARAMETER'), 2)
+                                                          'LUM_PHI_MATRIX LUM_PHI_BLOCK_PARAMETER LUM_PHI_GRAM_PARAMETER'), 2)
     dense = '\tword32_t Phi[L_SUBFRAME][L_SUBFRAME] = {{0}};'
     source = replace(source, dense, '#ifdef LUM_PHI_COMPACT\n\tLumCompactPhi Phi;\n#else\n' + dense + '\n#endif')
     for old, new in (('Phi[iComp][iComp] = SHR', 'LUM_PHI_DIAGONAL(iComp) = SHR'),
@@ -391,6 +398,16 @@ def make_fixed_wrap(base, tree):
     source = '''#ifdef LUM_PULSE_PAIRS
 #include "pulse_pairs_avx2.h"
 #endif
+#ifdef LUM_PULSE_GRAM_POSITIVE
+#include "pulse_gram_positive.h"
+#endif
+#ifdef LUM_PULSE_GRAM_COUNTER
+static _Thread_local uint64_t pulse_subframes_offered, pulse_subframes_certified;
+void lum_fixed_pulse_gram_counts(uint64_t *offered, uint64_t *certified) {
+    *offered = pulse_subframes_offered;
+    *certified = pulse_subframes_certified;
+}
+#endif
 #ifdef LUM_PULSE_BOUNDS_COUNTER
 static _Thread_local uint64_t pulse_rows_offered, pulse_rows_pruned;
 void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
@@ -420,9 +437,32 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 #ifdef LUM_FIXED_TARGET_AVX2
 \t\t}
 #endif''')
+    diagonal = '\t/* first compute the diagonal Phi(x,x)'
+    search, matrix = source.split(diagonal, 1)
+    matrix = replace(matrix, '\t\tacc = MAC16_16(acc, impulseResponse[i], impulseResponse[i]); /* impulseResponse in Q12 -> acc in Q24 */', '''#ifdef LUM_PULSE_GRAM_POSITIVE
+\t\tconst int32_t sample = impulseResponse[i];
+\t\texact_energy += (uint32_t)(sample * sample);
+\t\tconst int32_t acc = lum_signed32((uint32_t)exact_energy);
+#else
+\t\tacc = MAC16_16(acc, impulseResponse[i], impulseResponse[i]); /* impulseResponse in Q12 -> acc in Q24 */
+#endif''')
+    source = replace(search, '\tword32_t acc = 0;\n\tuint16_t PhiScaling', '''#ifdef LUM_PULSE_GRAM_POSITIVE
+\tuint64_t exact_energy = 0;
+#else
+\tword32_t acc = 0;
+#endif
+\tuint16_t PhiScaling''') + diagonal + matrix
+    normalize = '\t/* correlationSignal -> absolute value and get sign'
+    source = replace(source, normalize, '''#ifdef LUM_PULSE_GRAM_POSITIVE
+\t*positive_energies = lum_pulse_gram_energy_positive(exact_energy, impulseResponse[0], PhiScaling);
+#endif
+''' + normalize)
     anchor = '\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi);'
     source = replace(source, anchor, '''#ifdef LUM_PULSE_PAIRS
 \tconst int use_pulse_pairs = __builtin_cpu_supports("avx2");
+#ifdef LUM_PULSE_GRAM_POSITIVE
+\tint positive_energies;
+#endif
 #ifdef LUM_PHI_COMPACT
 \tconst word32_t (*track_blocks)[8][8] = Phi.blocks;
 #else
@@ -433,18 +473,29 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 #endif
 #endif
 #ifdef LUM_PHI_COMPACT
-\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, &Phi);
+\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, &Phi LUM_PHI_GRAM_ARGUMENT);
 #elif defined(LUM_PULSE_PAIRS_DIRECT)
 \tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi,
-\t                                        use_pulse_pairs ? track_blocks : 0);
+\t                                        use_pulse_pairs ? track_blocks : 0 LUM_PHI_GRAM_ARGUMENT);
 #else
-''' + anchor + '''
+\tcomputeImpulseResponseCorrelationMatrix(impulseResponse, correlationSignal, correlationSignalSign, Phi LUM_PHI_GRAM_ARGUMENT);
 #ifdef LUM_PULSE_PAIRS
 #ifdef LUM_PULSE_BOUNDS
 \tif (use_pulse_pairs) lum_pack_pulse_tracks_with_ranges(Phi, track_blocks, track_ranges);
 #else
 \tif (use_pulse_pairs) lum_pack_pulse_tracks(Phi, track_blocks);
 #endif
+#endif
+#endif''')
+    peak_search = '\t\ttrack_peaks[track-2] = lum_pulse_top_two(correlationSignal, track);'
+    source = replace(source, peak_search, peak_search + '''
+#ifdef LUM_PULSE_GRAM_POSITIVE
+\tpositive_energies = positive_energies && lum_pulse_gram_tracks_ready(track_peaks);
+#ifdef LUM_PULSE_GRAM_COUNTER
+\tif (use_pulse_pairs) {
+\t\t++pulse_subframes_offered;
+\t\tpulse_subframes_certified += positive_energies;
+\t}
 #endif
 #endif''')
     anchor = '\t\t\tfor (i=mSwitch[mIndex][2]; i<L_SUBFRAME; i+=5) { /* test the 8 possibilities for m0 track */'
@@ -469,6 +520,9 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 #elif defined(LUM_PULSE_BOUNDS)
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_bounded_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, track_ranges[row_start]);
+#elif defined(LUM_PULSE_GRAM_POSITIVE)
+\t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_gram_avx2(row_corr, col_corr, row_energy, energyM1Base,
+\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, positive_energies);
 #else
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, LUM_PULSE_FIRST);

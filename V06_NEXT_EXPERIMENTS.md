@@ -1,9 +1,9 @@
 # Próximos experimentos
 
-1. Finalizar a recuperação da integração e verificar o CI do commit candidato. [P0](V061_INTEGRATION_RECOVERY.md)
-2. Isolar o efeito da aritmética modular e o da vetorização no EXP-081. Comparar B1, fixed-wrap, resíduo e resíduo com pares nas mesmas flags e corpus.
-3. Medir as combinações do encoder e decoder e caracterizar ocupação real dos lotes com pacing de 10, 20 e 30 ms.
-4. Pontuar N=2, N=3 e N=4 com ViSQOL e escuta por idioma e condição. Avaliar limites exatos amortizados e perfilar o pós-filtro completo.
-5. Completar a grade de CCD e SMT no Ryzen, diagnosticar escalonamento e steal na AWS e contrastar builds Debian equivalentes no RTPengine isolado. Reservar a confirmação de 30 minutos para uma carga que passe as três repetições no gate de prazos.
+1. Medir C7 no Xeon e C4/C7 no Ryzen sob pacing. Confirmar capacidades somente após as três repetições sem atrasos ou perdas e a série de 30 minutos. [EXP-083](experiments/EXP-083-combined-exact-engine.md)
+2. Investigar como a síntese parcial se comporta com jitter, perdas, novas chamadas e alterações de lanes. [EXP-090](experiments/EXP-090-partial-decoder-synthesis.md)
+3. Pontuar N=2, N=3 e N=4 com ViSQOL e escuta por idioma e condição. Manter a busca aproximada fora dos braços exatos.
+4. Medir oportunidades de poda por passagem inteira com incumbente global e certificar a síntese de curto prazo em lote. [EXP-082](experiments/EXP-082-pulse-gram-positive.md) · [EXP-085](experiments/EXP-085-postfilter-stage-profile.md)
+5. Relacionar prazos, CPU, steal e throttling no Xeon. Reproduzir a mesma revisão Debian e os mesmos flags no piloto RTPengine antes do ensaio de carga.
 
 As frentes e critérios de saída estão no [backlog vivo](research/RND_BACKLOG.md).

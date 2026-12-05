@@ -21,6 +21,7 @@
 | EXP-082 | `aec5946` | Matemática e AVX2 | [Certificado de energia positiva](../experiments/EXP-082-pulse-gram-positive.md). Cobertura integral em Annex A e voz EN/PT. Regressão de CPU frente a Fused na triagem |
 | EXP-083 | `92ea296`, `9ec84df` | Composição exata C1–C8 | [Triagem e confirmação](../experiments/EXP-083-combined-exact-engine.md). C7 e C8 pouparam 6,90% e 7,46% no Xeon. C4 foi o melhor na triagem Ryzen Windows |
 | EXP-085 | `702c4d5` | Perfil do pós-filtro | [Oito fases instrumentadas](../experiments/EXP-085-postfilter-stage-profile.md). Síntese de curto prazo, tilt e ganho lideraram em três entradas |
+| EXP-088 | `codex/v061-exp088` | Capacidade sustentável no Ryzen | [Protocolo](../experiments/EXP-088-ryzen-realtime-capacity.md). Worker placement, três gates de prazo e confirmação de 30 minutos |
 | EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 | EXP-090 | `1d5c733`, `14383de` | Síntese AVX2 para lotes parciais | [Triagem com pacing e throughput](../experiments/EXP-090-partial-decoder-synthesis.md). Economia de 7,09% e 8,02% no decode com lotes de quatro e seis |
 

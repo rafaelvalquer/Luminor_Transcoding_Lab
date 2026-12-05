@@ -2,8 +2,8 @@
 
 | Ordem | Hipótese | Estado | Evidência requerida |
 |---|---|---|---|
-| P0 | Recuperar integração e CI | Em validação | CI e revisão independente no commit candidato |
-| P1 | Resíduo AVX2, EXP-081 | Triagem Xeon registrada | Ablação A/B/C/D, flags por host, trace exato e série longa |
+| P0 | Recuperar integração e CI | Publicado em `b3ee113` | CI e revisão independente do mesmo SHA aprovados |
+| P1 | Resíduo AVX2, EXP-081 | Ablação e confirmação Xeon | Perfil do pós-filtro, Docker Ryzen e comparação sob pacing |
 | P2 | Fused/Indexed Target com pares, persistência e resíduo | Pendente | Matriz C1–C8 em cada arquitetura |
 | P3 | Ocupação real de SoA | Pendente | Lotes parciais, pacing, latência de cauda, PCM e estados |
 | P4 | Fixed-G1-RCM N=2/3/4 | N=4 medido | Candidatos visitados, interoperabilidade, ViSQOL e escuta por idioma e ruído |

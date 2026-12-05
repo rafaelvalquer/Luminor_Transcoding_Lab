@@ -1,6 +1,6 @@
 # Estado da pesquisa
 
-O ciclo v0.6.1 começou pela recuperação da integração `00c5770`. A matriz limpa inclui o resíduo AVX2 e mantém a avaliação de Fixed-G1-RCM em separado. A triagem do resíduo já tem evidência pareada de decode no Xeon. A ablação do fixed-wrap, a combinação com pares e a confirmação longa seguem abertas. [Recuperação](../V061_INTEGRATION_RECOVERY.md) · [EXP-081](../experiments/EXP-081-postfilter-residual-avx2.md)
+O ciclo v0.6.1 recuperou a integração em `b3ee113`, aprovado no CI das três plataformas. No EXP-081, o resíduo com síntese em pares economizou 2,85% de CPU no bidirecional do Xeon em confirmação de dez pares de 120 s, com IC95% de 2,59% a 3,30%. O gate diferencial de PCM, bitstream e estado passou. Capacidade sob pacing e combinações por arquitetura seguem abertas. [Recuperação](../V061_INTEGRATION_RECOVERY.md) · [EXP-081](../experiments/EXP-081-postfilter-residual-avx2.md)
 
 O EXP-067 foi recuperado e preservado como protótipo. A análise independente confirmou que sua comparação é local ao filtro de síntese LPC. O EXP-068 permanece rejeitado para a matriz densa e carece de código e logs recuperáveis. A branch remota permanece como referência histórica.
 

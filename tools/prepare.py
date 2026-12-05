@@ -272,6 +272,9 @@ _Static_assert(L_SUBFRAME == LUM_RCM_SUBFRAME, "Fixed-G1-RCM size must match the
 
 def add_postfilter_residual(source):
     source = replace(source, '#include "g729FixedPointMath.h"', '''#include "g729FixedPointMath.h"
+#ifdef LUM_POSTFILTER_PROFILE
+#include "luminor_runtime.h"
+#endif
 #ifdef LUM_POSTFILTER_RESIDUAL_AVX2
 #include "postfilter_residual_avx2.h"
 _Static_assert(L_SUBFRAME == 40 && NB_LSP_COEFF == 10, "unexpected residual filter geometry");
@@ -279,6 +282,13 @@ _Static_assert(L_SUBFRAME == 40 && NB_LSP_COEFF == 10, "unexpected residual filt
 #include "postfilter_residual_real.h"
 #endif
 #endif''')
+    scope = 'word16_t *postFilteredSignal)\n{\n\tint i,j;'
+    source = replace(source, scope, '''word16_t *postFilteredSignal)
+{
+#ifdef LUM_POSTFILTER_PROFILE
+\tLUM_SCOPE(P_POSTFILTER);
+#endif
+\tint i,j;''')
     anchor = '\tfor (i=0; i<L_SUBFRAME; i++) {\n\t\tword32_t acc = SSHL((word32_t)reconstructedSpeech[i], 12);'
     source = replace(source, anchor, '''#ifdef LUM_POSTFILTER_RESIDUAL_AVX2
 \tint use_residual_avx2 = __builtin_cpu_supports("avx2");

@@ -361,9 +361,13 @@ def main():
                         frozen_fingerprint = fingerprint
                     if not fingerprint or fingerprint != frozen_fingerprint:
                         raise RuntimeError(f'{trial_id}: frozen decode corpus fingerprint differs')
-                if name.startswith('decoder-batch-') and not metrics.get('decoder_full_batches'):
+                decoder_batched = name.startswith(('decoder-batch-', f'{WRAP_PAIRS_FAMILY}-',
+                                                   'postfilter-residual-avx2-pairs-',
+                                                   *(f'{encoder}-decoder-' for encoder in COMBINED_ENCODERS)))
+                running_decoder = config['direction'] in ('decode', 'both')
+                if running_decoder and decoder_batched and not metrics.get('decoder_full_batches'):
                     raise RuntimeError(f'{trial_id}: no full decoder batches were measured')
-                if name.startswith('decoder-batch-avx2-persistent-') and not metrics.get('decoder_cached_history_hits'):
+                if running_decoder and decoder_batched and '-persistent-' in name and not metrics.get('decoder_cached_history_hits'):
                     raise RuntimeError(f'{trial_id}: no decoder history was reused between batches')
                 if (args.group == 'scheduler' or args.matrix_workers) and not all(
                         worker['pinned'] for worker in metrics['workers']):

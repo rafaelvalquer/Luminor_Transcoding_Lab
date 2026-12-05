@@ -20,7 +20,7 @@ static int32_t square_at(const int16_t corr[40], int position) {
 /* Independent reference. Find each rank by repeated full-track scans,
  * then form the energy from all ten matrix entries at every leaf. */
 static bool reference(const int16_t corr[40], const int32_t phi[40][40], int chosen[4], int keep) {
-    int top[4][4];
+    int top[4][5];
     int pivot = 0;
     for (int i = 0; i < 40; ++i) {
         if (phi[i][i] <= 0) return false;
@@ -97,6 +97,8 @@ static uint32_t next_random(uint32_t *state) {
 }
 
 int main(void) {
+    _Static_assert(LUM_RCM_DEFAULT_KEEP == 4, "The existing Fixed-G1-RCM family must keep its width");
+    _Static_assert(LUM_RCM_MAX_KEEP == 5, "The independent oracle covers widths through N=5");
     int16_t corr[40] = {0};
     int32_t phi[40][40] = {{0}};
     for (int i = 0; i < 40; ++i) phi[i][i] = 1;
@@ -135,7 +137,7 @@ int main(void) {
     memset(phi, 0, sizeof(phi));
     for (int i = 0; i < 40; ++i) phi[i][i] = 100;
     corr[0] = 100;
-    for (int rank = 0; rank < 4; ++rank) {
+    for (int rank = 0; rank < 5; ++rank) {
         const int position = 1 + 5 * rank;
         corr[position] = (int16_t)(90 - rank);
         phi[0][position] = phi[position][0] = -10 * rank;
@@ -146,13 +148,20 @@ int main(void) {
     }
     if (!check(corr, phi)) return 1;
 
-    /* Only N=4 visits the newly degenerate candidate. Fallback leaves the output intact. */
+    /* Only N=5 visits this zero-energy fifth-ranked position. */
+    phi[0][21] = phi[21][0] = -400;
+    if (!check(corr, phi)) return 1;
+    if (!lum_fixed_g1_rcm(corr, phi, chosen, 4) || chosen[1] != 16) return 1;
+    const int fourth[4] = {chosen[0], chosen[1], chosen[2], chosen[3]};
+    if (lum_fixed_g1_rcm(corr, phi, chosen, 5) || memcmp(chosen, fourth, sizeof(chosen))) return 1;
+
+    /* N=4 also falls back when its deepest rank has zero energy. */
     phi[0][16] = phi[16][0] = -400;
     if (!check(corr, phi)) return 1;
     if (!lum_fixed_g1_rcm(corr, phi, chosen, 3)) return 1;
     const int before_fallback[4] = {chosen[0], chosen[1], chosen[2], chosen[3]};
     if (lum_fixed_g1_rcm(corr, phi, chosen, 4) || memcmp(chosen, before_fallback, sizeof(chosen))) return 1;
-    if (lum_fixed_g1_rcm(corr, phi, chosen, 1) || lum_fixed_g1_rcm(corr, phi, chosen, 5) ||
+    if (lum_fixed_g1_rcm(corr, phi, chosen, 1) || lum_fixed_g1_rcm(corr, phi, chosen, 6) ||
         memcmp(chosen, before_fallback, sizeof(chosen))) return 1;
 
     uint32_t random = 722;
@@ -170,6 +179,6 @@ int main(void) {
             return 1;
         }
     }
-    puts("PASS Fixed-G1-RCM N=2/3/4 against independent search on 4096 subframes per width and boundary cases");
+    puts("PASS Fixed-G1-RCM N=2/3/4/5 against independent search on 4096 subframes per width and boundary cases");
     return 0;
 }

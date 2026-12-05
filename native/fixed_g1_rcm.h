@@ -3,7 +3,13 @@
 #include "fixed_wrap.h"
 #include <stdbool.h>
 
-enum { LUM_RCM_SUBFRAME = 40, LUM_RCM_TRACKS = 4, LUM_RCM_MIN_KEEP = 2, LUM_RCM_MAX_KEEP = 4 };
+enum {
+    LUM_RCM_SUBFRAME = 40,
+    LUM_RCM_TRACKS = 4,
+    LUM_RCM_MIN_KEEP = 2,
+    LUM_RCM_DEFAULT_KEEP = 4,
+    LUM_RCM_MAX_KEEP = 5
+};
 
 typedef struct {
     int position;

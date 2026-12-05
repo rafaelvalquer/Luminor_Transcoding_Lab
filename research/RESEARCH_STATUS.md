@@ -21,3 +21,5 @@ As larguras Fixed-G1-RCM N=2, N=3 e N=4 passaram na interoperabilidade do EXP-08
 A confirmação de prazos continua sem capacidade sustentável no Xeon. B1 e C7 concordaram em todos os hashes no pacing, com atrasos nas três cargas oferecidas. [EXP-087](../experiments/EXP-087-xeon-scheduler-counters.md)
 
 O EXP-092 observou o limiar para descartar passagens completas da busca de pulsos. O trace e os vetores passaram, e a incidência de descarte previsto ficou abaixo de 0,34% nos dois corpora de voz. [EXP-092](../experiments/EXP-092-whole-pass-bound.md)
+
+O EXP-096 adicionou N=5 à grade Fixed-G1-RCM, com 125 combinações por subquadro sem fallback. Interoperabilidade, CPU e qualidade de fala seguem pendentes. [EXP-096](../experiments/EXP-096-fixed-g1-rcm-n5.md)

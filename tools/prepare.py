@@ -261,7 +261,7 @@ def add_fixed_g1_rcm(source):
 #ifdef LUM_FIXED_G1_RCM
 #include "fixed_g1_rcm.h"
 #ifndef LUM_FIXED_G1_RCM_KEEP
-#define LUM_FIXED_G1_RCM_KEEP LUM_RCM_MAX_KEEP
+#define LUM_FIXED_G1_RCM_KEEP LUM_RCM_DEFAULT_KEEP
 #endif
 _Static_assert(L_SUBFRAME == LUM_RCM_SUBFRAME, "Fixed-G1-RCM size must match the codec subframe");
 _Static_assert(LUM_FIXED_G1_RCM_KEEP >= LUM_RCM_MIN_KEEP && LUM_FIXED_G1_RCM_KEEP <= LUM_RCM_MAX_KEEP,

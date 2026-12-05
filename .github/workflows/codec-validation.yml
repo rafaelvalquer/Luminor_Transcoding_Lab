@@ -49,6 +49,7 @@ jobs:
           --family fixed-wrap-decoder-pairs --family pulse-pairs-fused-decoder-persistent-residual
           --family postfilter-residual-avx2-partial --family pulse-pairs-gram-positive
           --family postfilter-residual-avx2-short-term --family fixed-g1-rcm-n2 --family fixed-g1-rcm-n3
+          --family fixed-g1-rcm-n5
           --characterize-approximate
       - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
@@ -93,6 +94,7 @@ jobs:
           --family fixed-wrap-decoder-pairs --family pulse-pairs-indexed-target-decoder-persistent-residual
           --family postfilter-residual-avx2-partial --family pulse-pairs-gram-positive
           --family postfilter-residual-avx2-short-term --family fixed-g1-rcm-n2 --family fixed-g1-rcm-n3
+          --family fixed-g1-rcm-n5
           --characterize-approximate
       - name: Metrics, backend and export
         run: |

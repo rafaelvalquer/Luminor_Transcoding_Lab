@@ -105,7 +105,7 @@ struct Config {
  std::string backend="baseline",mode="realtime",law="pcma",traffic="staggered",
              audio="synthetic",wav,decode_input,export_decode_input,direction="both",affinity="none",cpus,
              pipeline="full",timer="native";
- bool telemetry=true,checksum=true,private_corpus=false,wav_spread=false;
+ bool telemetry=true,checksum=true,private_corpus=false,wav_spread=false,spread_worker_phases=false;
 };
 static PCM synthetic(int stream,int f,int seed){PCM p{};std::mt19937 gen((uint32_t)seed*16777619u+(uint32_t)stream*7919u+f);for(int i=0;i<80;i++){double t=(f*80+i)/8000.0;double envelope=0.15+0.75*std::pow(std::sin(t*2.1+stream),2);double hz=110+stream*13+24*std::sin(t*2.3);double v=0;for(int h=1;h<=5;h++)v+=std::sin(6.283185307179586*hz*h*t+stream*.3*h)/h;p[i]=(int16_t)std::clamp(v*envelope*8500+((int)(gen()%801)-400),-32768.0,32767.0);}return p;}
 static uint32_t le(const unsigned char*p,int n){uint32_t v=0;for(int i=0;i<n;i++)v|=(uint32_t)p[i]<<(8*i);return v;}
@@ -319,6 +319,7 @@ struct Stats {
           drain_packets=0,timer_fallbacks=0;
  double cpu=0,max_ms=0;
  bool pinned=false;
+ int worker_phase_offset_us=0;
  std::string selected_cpu;
  Clock::time_point first_group{},last_completion{};
  Hist hist{},queue_hist{},service_hist{},wake_hist{};
@@ -408,6 +409,8 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  const bool scheduler=c.pipeline=="scheduler";
  for(int i=id;i<c.calls;i+=c.workers)ch.emplace_back(c.channel_offset+i*c.channel_stride,!scheduler);
  int phases=c.mode=="realtime"&&c.traffic=="staggered"?c.ptime:1;
+ if(c.spread_worker_phases)st.worker_phase_offset_us=1000*id/c.workers;
+ const auto phase_offset=microseconds(st.worker_phase_offset_us);
  std::vector<std::vector<Channel*>> buckets(phases);for(size_t i=0;i<ch.size();i++)buckets[i%phases].push_back(&ch[i]);
  std::vector<Channel*> group;group.reserve(16);int bs=is_multi(c.backend)?c.batch:1;
  bool rt=c.mode=="realtime",forward=c.direction!="decode",reverse=c.direction!="encode";
@@ -474,7 +477,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  while(!failed.load()&&!finished){
   if(Clock::now()>=(rt?drain:end))break;
   for(int phase=0;phase<phases;phase++){
-   auto due=rt?start+milliseconds(tick*c.ptime+phase):Clock::now();auto&bucket=buckets[phase];
+   auto due=rt?start+milliseconds(tick*c.ptime+phase)+phase_offset:Clock::now();auto&bucket=buckets[phase];
    if(rt&&due>=end){finished=true;break;}if(bucket.empty())continue;
    if(rt){bool scheduled_measure=due>=measured;
 #ifdef LAB_PROFILE
@@ -653,6 +656,7 @@ static Config parse(int argc,char**argv){
   else if(k=="--decode-input")c.decode_input=v;
   else if(k=="--export-decode-input")c.export_decode_input=v;
   else if(k=="--wav-spread")c.wav_spread=flag();
+  else if(k=="--spread-worker-phases")c.spread_worker_phases=flag();
   else if(k=="--direction")c.direction=v;
   else if(k=="--affinity")c.affinity=v=="1"?"logical":v=="0"?"none":v;
   else if(k=="--cpus")c.cpus=v;
@@ -692,6 +696,8 @@ static Config parse(int argc,char**argv){
   throw std::runtime_error("Scheduler-only runs do not consume a codec corpus");
  if(!c.decode_input.empty()&&!c.export_decode_input.empty())
   throw std::runtime_error("Choose either import or export of frozen decode input");
+ if(c.spread_worker_phases&&(c.mode!="realtime"||c.traffic!="staggered"))
+  throw std::runtime_error("Worker phases require staggered realtime traffic");
  return c;
 }
 
@@ -806,6 +812,7 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
    <<",\"frames\":"<<(scheduler?0:x.enc+x.dec)<<",\"pinned\":"<<(x.pinned?"true":"false")
    <<",\"first_group_ns\":"<<monotonic_ns(x.first_group)
    <<",\"last_completion_ns\":"<<monotonic_ns(x.last_completion)
+   <<",\"worker_phase_offset_us\":"<<x.worker_phase_offset_us
    <<",\"cpu_id\":";
   if(x.pinned)std::cout<<"\""<<x.selected_cpu<<"\"";else std::cout<<"null";
   std::cout<<"}";

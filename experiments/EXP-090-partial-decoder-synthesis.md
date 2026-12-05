@@ -22,3 +22,15 @@ Com 200 chamadas, um worker fixo e três repetições de 3 s por cenário, as fr
 | Alinhadas | 20 ou 30 ms | 8 | 100% | 100% |
 
 Os 48 ensaios entregaram todos os pacotes. Uma rodada C6 escalonada de 20 ms com limite 8 registrou 40 atrasos. Na geometria escalonada de 30 ms e limite 8, o P99 mediano passou de 3,0 para 2,5 ms. A CPU do worker tem baixa resolução nessa janela de baixa ocupação. A medição de throughput deve isolar o custo de preencher as pistas e o efeito sob uso contínuo do kernel. [Gate e ensaios](evidence/exp-090-paced-partial.zip)
+
+## Throughput em lotes de tamanho fixo
+
+Dez pares por largura usaram o mesmo G.729 congelado, 200 chamadas de decode, CPU 0, 5 s de medição e 2 s de aquecimento. O comando `--matrix-batch` do runner fixa o tamanho máximo. Os dois braços usam GCC Native+LTO e resíduo AVX2. O contraste mede a troca da síntese escalar pela síntese SIMD de largura parcial.
+
+| Lote máximo | C6 µs/quadro | Parcial µs/quadro | Economia de CPU pareada, IC95% |
+|---|---:|---:|---:|
+| 4 | 2,298 | 2,145 | 7,09% [3,23%, 8,12%] |
+| 6 | 2,256 | 2,078 | 8,02% [7,39%, 9,34%] |
+| 8 | 2,051 | 2,040 | 0,41% [−0,67%, 1,68%] |
+
+O lote de oito já usa pares AVX2 em ambos os braços. O contraste correspondente ficou inconclusivo. Os ganhos de quatro e seis grupos sustentam testar a nova síntese em tráfego RTP real com prazos. [Manifestos e 60 ensaios](evidence/exp-090-throughput.zip)

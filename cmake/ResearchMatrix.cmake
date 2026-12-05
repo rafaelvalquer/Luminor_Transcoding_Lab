@@ -312,13 +312,16 @@ set(decoder_arms
  "postfilter-residual-avx2|fixed-wrap|none|ON|none"
  "postfilter-residual-avx2-pairs|fixed-wrap|pairs|ON|none"
  "postfilter-residual-avx2-partial|fixed-wrap|partial|ON|none"
- "postfilter-residual-avx2-short-term|fixed-wrap|pairs|ON|none"
+ "postfilter-residual-avx2-short-term|fixed-wrap|short-term|ON|none"
+ "postfilter-residual-avx2-short-term-partial|fixed-wrap|short-term-partial|ON|none"
  "fixed-wrap-decoder-pairs|fixed-wrap|pairs|OFF|none")
 foreach(encoder_family pulse-pairs-fused pulse-pairs-indexed-target)
  list(APPEND decoder_arms
   "${encoder_family}-decoder-pairs|fixed-wrap|pairs|OFF|${encoder_family}"
   "${encoder_family}-residual|fixed-wrap|none|ON|${encoder_family}"
   "${encoder_family}-decoder-pairs-residual|fixed-wrap|pairs|ON|${encoder_family}"
+  "${encoder_family}-decoder-partial-residual|fixed-wrap|partial|ON|${encoder_family}"
+  "${encoder_family}-decoder-short-term-partial-residual|fixed-wrap|short-term-partial|ON|${encoder_family}"
   "${encoder_family}-decoder-persistent-residual|fixed-wrap|persistent|ON|${encoder_family}")
 endforeach()
 
@@ -370,13 +373,13 @@ foreach(arm IN LISTS decoder_arms)
   if(NOT batch_mode STREQUAL "scalar")
    target_compile_definitions(codec_${kind} PRIVATE LUM_DECODER_BATCH_AVX2=1)
   endif()
-  if(batch_mode MATCHES "^(pairs|persistent|partial)$")
+  if(batch_mode MATCHES "^(pairs|persistent|partial|short-term|short-term-partial)$")
    target_compile_definitions(codec_${kind} PRIVATE LUM_DECODER_SYNTHESIS_PAIRS=1)
   endif()
-  if(batch_mode STREQUAL "partial")
+  if(batch_mode MATCHES "partial$")
    target_compile_definitions(codec_${kind} PRIVATE LUM_DECODER_SYNTHESIS_PARTIAL=1)
   endif()
-  if(family STREQUAL "postfilter-residual-avx2-short-term")
+  if(batch_mode MATCHES "^short-term")
    target_compile_definitions(codec_${kind} PRIVATE LUM_POSTFILTER_SYNTHESIS_PAIRS=1)
    target_compile_definitions(codec-trace-${kind} PRIVATE LUM_POSTFILTER_SYNTHESIS_PAIRS=1)
   endif()

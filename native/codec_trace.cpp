@@ -71,6 +71,7 @@ std::size_t partial_avx2_decoder_batches = 0;
 std::size_t checked_decoder_states = 0;
 #ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
 std::size_t short_term_simd_subframes = 0;
+std::size_t short_term_partial_simd_subframes = 0;
 #endif
 #ifdef LAB_DECODER_PERSISTENT
 std::size_t cached_decoder_batches = 0;
@@ -234,7 +235,9 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
 #ifdef LAB_DECODER_PERSISTENT
             cached_decoder_batches += lum_decode_active_batch_cached(pending.data(), active, &decoder_history.at(group_index++));
 #elif defined(LUM_POSTFILTER_SYNTHESIS_PAIRS)
-            short_term_simd_subframes += lum_decode_active_batch_short_term_coverage(pending.data(), active);
+            const auto subframes = lum_decode_active_batch_short_term_coverage(pending.data(), active);
+            short_term_simd_subframes += subframes;
+            if (active < pending.size()) short_term_partial_simd_subframes += subframes;
 #else
             lum_decode_active_batch(pending.data(), active);
 #endif
@@ -312,6 +315,7 @@ int main(int argc, char** argv) {
         std::cout << "decoder states checked: " << checked_decoder_states << '\n';
 #ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
         std::cout << "postfilter short-term AVX2 subframe batches: " << short_term_simd_subframes << '\n';
+        std::cout << "postfilter short-term partial AVX2 subframe batches: " << short_term_partial_simd_subframes << '\n';
 #endif
 #ifdef LAB_DECODER_PERSISTENT
         std::cout << "decoder cached history hits: " << cached_decoder_batches << '\n';

@@ -55,6 +55,12 @@ jobs:
           --family pulse-pairs-fused-decoder-short-term-partial-residual
           --family fixed-g1-rcm-n5
           --characterize-approximate
+      - name: Native codec trace input and replay
+        run: >-
+          python3 tools/real_codec_trace_smoke.py
+          build/ci/build/bin/codec-trace-baseline-o3
+          build/ci/build/bin/codec-trace-adaptive-interp-avx2-o3
+          build/ci/build/bin/codec-trace-postfilter-residual-avx2-short-term-partial-agc-o3
       - name: Train and validate portable and native GCC PGO
         if: matrix.name == 'GCC'
         run: |
@@ -148,6 +154,12 @@ jobs:
           --family pulse-pairs-indexed-target-decoder-short-term-partial-residual
           --family fixed-g1-rcm-n5
           --characterize-approximate
+      - name: Native codec trace input and replay
+        run: >-
+          python tools/real_codec_trace_smoke.py
+          build/ci/build/bin/codec-trace-baseline-o3.exe
+          build/ci/build/bin/codec-trace-adaptive-interp-avx2-o3.exe
+          build/ci/build/bin/codec-trace-postfilter-residual-avx2-short-term-partial-agc-o3.exe
       - name: Postfilter AGC oracle
         run: |
           gcc -O2 -Inative tests/postfilter_agc_test.c -o build/agc-check.exe

@@ -72,6 +72,10 @@ std::size_t checked_decoder_states = 0;
 #ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
 std::size_t short_term_simd_subframes = 0;
 std::size_t short_term_partial_simd_subframes = 0;
+#ifdef LUM_POSTFILTER_AGC_SIMD
+std::size_t agc_simd_subframes = 0;
+std::size_t agc_partial_simd_subframes = 0;
+#endif
 #endif
 #ifdef LAB_DECODER_PERSISTENT
 std::size_t cached_decoder_batches = 0;
@@ -235,9 +239,13 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
 #ifdef LAB_DECODER_PERSISTENT
             cached_decoder_batches += lum_decode_active_batch_cached(pending.data(), active, &decoder_history.at(group_index++));
 #elif defined(LUM_POSTFILTER_SYNTHESIS_PAIRS)
-            const auto subframes = lum_decode_active_batch_short_term_coverage(pending.data(), active);
-            short_term_simd_subframes += subframes;
-            if (active < pending.size()) short_term_partial_simd_subframes += subframes;
+            const auto coverage = lum_decode_active_batch_postfilter_coverage(pending.data(), active);
+            short_term_simd_subframes += coverage.short_term;
+            if (active < pending.size()) short_term_partial_simd_subframes += coverage.short_term;
+#ifdef LUM_POSTFILTER_AGC_SIMD
+            agc_simd_subframes += coverage.agc;
+            if (active < pending.size()) agc_partial_simd_subframes += coverage.agc;
+#endif
 #else
             lum_decode_active_batch(pending.data(), active);
 #endif
@@ -316,6 +324,10 @@ int main(int argc, char** argv) {
 #ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
         std::cout << "postfilter short-term AVX2 subframe batches: " << short_term_simd_subframes << '\n';
         std::cout << "postfilter short-term partial AVX2 subframe batches: " << short_term_partial_simd_subframes << '\n';
+#ifdef LUM_POSTFILTER_AGC_SIMD
+        std::cout << "postfilter AGC AVX2 subframe batches: " << agc_simd_subframes << '\n';
+        std::cout << "postfilter AGC partial AVX2 subframe batches: " << agc_partial_simd_subframes << '\n';
+#endif
 #endif
 #ifdef LAB_DECODER_PERSISTENT
         std::cout << "decoder cached history hits: " << cached_decoder_batches << '\n';

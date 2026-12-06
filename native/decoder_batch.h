@@ -32,8 +32,13 @@ int lum_decode_batch_uses_simd(unsigned count);
 void lum_decode_active_batch(const LumDecodeLane *lanes, unsigned count);
 
 #ifdef LUM_POSTFILTER_SYNTHESIS_PAIRS
-/* Decode and return the number of short-term SIMD subframes (0 to 2). */
-unsigned lum_decode_active_batch_short_term_coverage(const LumDecodeLane *lanes, unsigned count);
+typedef struct {
+    unsigned short_term;
+    unsigned agc;
+} LumPostFilterCoverage;
+
+/* Decode and return executed SIMD subframe batches for each post-filter stage. */
+LumPostFilterCoverage lum_decode_active_batch_postfilter_coverage(const LumDecodeLane *lanes, unsigned count);
 #endif
 
 /* Preserve synthesis history across calls with the same lanes. Initialize the

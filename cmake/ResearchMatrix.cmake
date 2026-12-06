@@ -314,6 +314,7 @@ set(decoder_arms
  "postfilter-residual-avx2-partial|fixed-wrap|partial|ON|none"
  "postfilter-residual-avx2-short-term|fixed-wrap|short-term|ON|none"
  "postfilter-residual-avx2-short-term-partial|fixed-wrap|short-term-partial|ON|none"
+ "postfilter-residual-avx2-short-term-partial-agc|fixed-wrap|short-term-partial|ON|none"
  "fixed-wrap-decoder-pairs|fixed-wrap|pairs|OFF|none")
 foreach(encoder_family pulse-pairs-fused pulse-pairs-indexed-target)
  list(APPEND decoder_arms
@@ -382,6 +383,10 @@ foreach(arm IN LISTS decoder_arms)
   if(batch_mode MATCHES "^short-term")
    target_compile_definitions(codec_${kind} PRIVATE LUM_POSTFILTER_SYNTHESIS_PAIRS=1)
    target_compile_definitions(codec-trace-${kind} PRIVATE LUM_POSTFILTER_SYNTHESIS_PAIRS=1)
+  endif()
+  if(family STREQUAL "postfilter-residual-avx2-short-term-partial-agc")
+   target_compile_definitions(codec_${kind} PRIVATE LUM_POSTFILTER_AGC_SIMD=1)
+   target_compile_definitions(codec-trace-${kind} PRIVATE LUM_POSTFILTER_AGC_SIMD=1)
   endif()
   if(batch_mode STREQUAL "persistent")
    foreach(target lab-${kind} codec-trace-${kind} itu-annex-a-${kind})

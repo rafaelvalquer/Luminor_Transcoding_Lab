@@ -50,6 +50,7 @@ jobs:
           --family postfilter-residual-avx2-partial --family pulse-pairs-gram-positive
           --family postfilter-residual-avx2-short-term --family fixed-g1-rcm-n2 --family fixed-g1-rcm-n3
           --family postfilter-residual-avx2-short-term-partial
+          --family postfilter-residual-avx2-short-term-partial-agc
           --family pulse-pairs-fused-decoder-partial-residual
           --family pulse-pairs-fused-decoder-short-term-partial-residual
           --family fixed-g1-rcm-n5
@@ -101,6 +102,7 @@ jobs:
           --family postfilter-residual-avx2-partial --family pulse-pairs-gram-positive
           --family postfilter-residual-avx2-short-term --family fixed-g1-rcm-n2 --family fixed-g1-rcm-n3
           --family postfilter-residual-avx2-short-term-partial
+          --family postfilter-residual-avx2-short-term-partial-agc
           --family pulse-pairs-indexed-target-decoder-partial-residual
           --family pulse-pairs-indexed-target-decoder-short-term-partial-residual
           --family fixed-g1-rcm-n5

@@ -12,7 +12,9 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -64,6 +66,64 @@ using Bitstream = std::array<uint8_t, 10>;
 using Encoder = std::unique_ptr<bcg729EncoderChannelContextStruct, decltype(&closeBcg729EncoderChannel)>;
 using Decoder = std::unique_ptr<bcg729DecoderChannelContextStruct, decltype(&closeBcg729DecoderChannel)>;
 
+struct FrozenFrame {
+    Bitstream bits{};
+    uint8_t length = 0;
+};
+
+struct TraceCorpus {
+    std::vector<Pcm> voice;
+    std::vector<FrozenFrame> frozen;
+};
+
+TraceCorpus read_corpus(const char* path, bool decode_only, int count) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open trace input");
+    TraceCorpus corpus;
+    std::array<uint8_t, 160> bytes{};
+    if (decode_only) {
+        while (true) {
+            const int length = input.get();
+            if (length == std::char_traits<char>::eof()) break;
+            if (length != 0 && length != 2 && length != 10)
+                throw std::runtime_error("Invalid frozen G.729 record length");
+            FrozenFrame frame;
+            frame.length = static_cast<uint8_t>(length);
+            if (!input.read(reinterpret_cast<char*>(frame.bits.data()), length)
+                    || !input.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
+                throw std::runtime_error("Truncated frozen G.729 trace record");
+            corpus.frozen.push_back(frame);
+        }
+        if (!input.eof() || input.bad() || corpus.frozen.empty() || corpus.frozen.size() % count)
+            throw std::runtime_error("Frozen trace must contain complete frames for all channels");
+    } else {
+        while (input.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) {
+            Pcm frame{};
+            for (std::size_t i = 0; i < frame.size(); ++i) {
+                const int word = bytes[2 * i] | (bytes[2 * i + 1] << 8);
+                frame[i] = static_cast<int16_t>(word <= 32767 ? word : word - 65536);
+            }
+            corpus.voice.push_back(frame);
+        }
+        if (!input.eof() || input.bad() || input.gcount() || corpus.voice.size() < static_cast<std::size_t>(count))
+            throw std::runtime_error("PCM16LE input requires complete 80-sample frames and at least one frame per channel");
+    }
+    return corpus;
+}
+
+struct CorpusCoverage {
+    std::size_t active = 0;
+    std::size_t sid = 0;
+    std::size_t no_data = 0;
+    std::size_t erased = 0;
+};
+
+bool paths_alias(const std::filesystem::path& first, const std::filesystem::path& second) {
+    return std::filesystem::weakly_canonical(first) == std::filesystem::weakly_canonical(second)
+        || (std::filesystem::exists(first) && std::filesystem::exists(second)
+            && std::filesystem::equivalent(first, second));
+}
+
 #ifdef LAB_DECODER_BATCH
 std::size_t full_decoder_batches = 0;
 std::size_t avx2_decoder_batches = 0;
@@ -111,9 +171,9 @@ struct Channel {
     Pcm pcm{};
     Bitstream bits{};
 
-    Channel(bool vad, uint32_t seed)
-        : encoder(initBcg729EncoderChannel(vad), closeBcg729EncoderChannel), random(seed) {
-        if (!encoder || !decoder) throw std::runtime_error("Codec allocation failed");
+    Channel(bool vad, uint32_t seed, bool encode = true)
+        : encoder(encode ? initBcg729EncoderChannel(vad) : nullptr, closeBcg729EncoderChannel), random(seed) {
+        if ((encode && !encoder) || !decoder) throw std::runtime_error("Codec allocation failed");
 #ifdef LAB_DECODER_BATCH
         if (!oracle) throw std::runtime_error("Reference decoder allocation failed");
 #endif
@@ -176,16 +236,20 @@ void write_decoder_state(std::ofstream& out, const bcg729DecoderChannelContextSt
                  cng.qLSP, cng.lastFrameEnergy);
 }
 
-void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int count, bool vad, uint32_t seed) {
+void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int count, bool vad, uint32_t seed,
+                  const TraceCorpus* corpus = nullptr) {
+    const bool decode_only = corpus && !corpus->frozen.empty();
+    const std::size_t frames = !corpus ? 128 : (decode_only ? corpus->frozen.size() / count : corpus->voice.size());
+    CorpusCoverage coverage;
     std::vector<Channel> channels;
     channels.reserve(count);
-    for (int i = 0; i < count; ++i) channels.emplace_back(vad, seed + 7919 * i);
+    for (int i = 0; i < count; ++i) channels.emplace_back(vad, seed + 7919 * i, !decode_only);
 #ifdef LAB_DECODER_PERSISTENT
     std::array<LumDecodeHistory, 2> decoder_history{};
 #endif
 #ifdef LAB_CANDIDATE
     LuminorSoaBatch soa{};
-    if (engine.soa) {
+    if (engine.soa && !decode_only) {
         soa.count = count;
         for (int i = 0; i < count; ++i) {
             soa.encoder[i] = channels[i].encoder.get();
@@ -196,28 +260,43 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
     }
 #endif
 
-    for (int frame = 0; frame < 128; ++frame) {
+    for (std::size_t frame = 0; frame < frames; ++frame) {
         std::array<uint8_t, 16> lengths{};
-        for (int i = 0; i < count; ++i) channels[i].fill(frame, i);
-#ifdef LAB_CANDIDATE
-        if (engine.soa) {
-            luminor_soa_encode(&soa, lengths.data());
-        } else if (engine.lpc) {
-            std::array<bcg729EncoderChannelContextStruct*, 16> encoders{};
-            std::array<const int16_t*, 16> inputs{};
-            std::array<uint8_t*, 16> outputs{};
+        if (decode_only) {
             for (int i = 0; i < count; ++i) {
-                encoders[i] = channels[i].encoder.get();
-                inputs[i] = channels[i].pcm.data();
-                outputs[i] = channels[i].bits.data();
+                const auto& packet = corpus->frozen[frame * count + i];
+                channels[i].bits = packet.bits;
+                lengths[i] = packet.length;
             }
-            luminorBatchEncode(encoders.data(), inputs.data(), outputs.data(), lengths.data(), count, engine.lpc);
-        } else
-#endif
-        {
+        } else {
             for (int i = 0; i < count; ++i) {
-                auto& channel = channels[i];
-                bcg729Encoder(channel.encoder.get(), channel.pcm.data(), channel.bits.data(), &lengths[i]);
+                if (corpus) {
+                    const std::size_t start = frames * i / count;
+                    channels[i].pcm = corpus->voice[(start + frame) % frames];
+                } else {
+                    channels[i].fill(static_cast<int>(frame), i);
+                }
+            }
+#ifdef LAB_CANDIDATE
+            if (engine.soa) {
+                luminor_soa_encode(&soa, lengths.data());
+            } else if (engine.lpc) {
+                std::array<bcg729EncoderChannelContextStruct*, 16> encoders{};
+                std::array<const int16_t*, 16> inputs{};
+                std::array<uint8_t*, 16> outputs{};
+                for (int i = 0; i < count; ++i) {
+                    encoders[i] = channels[i].encoder.get();
+                    inputs[i] = channels[i].pcm.data();
+                    outputs[i] = channels[i].bits.data();
+                }
+                luminorBatchEncode(encoders.data(), inputs.data(), outputs.data(), lengths.data(), count, engine.lpc);
+            } else
+#endif
+            {
+                for (int i = 0; i < count; ++i) {
+                    auto& channel = channels[i];
+                    bcg729Encoder(channel.encoder.get(), channel.pcm.data(), channel.bits.data(), &lengths[i]);
+                }
             }
         }
         std::array<Pcm, 16> decoded{};
@@ -253,6 +332,12 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
 #endif
         for (int i = 0; i < count; ++i) {
             const bool erased = (frame + i * 3) % 47 == 31;
+            if (corpus) {
+                coverage.active += lengths[i] == 10;
+                coverage.sid += lengths[i] == 2;
+                coverage.no_data += lengths[i] == 0;
+                coverage.erased += erased;
+            }
 #ifdef LAB_DECODER_BATCH
             if (!erased && lengths[i] == 10) {
                 pending[active++] = {channels[i].decoder.get(), channels[i].bits.data(), decoded[i].data()};
@@ -284,6 +369,13 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
             write_frame(out, channels[i], lengths[i], decoded[i]);
             if (states) write_decoder_state(*states, *channels[i].decoder);
         }
+    }
+    if (corpus) {
+        std::cout << "corpus frames per channel: " << frames << '\n'
+                  << "corpus active payloads: " << coverage.active << '\n'
+                  << "corpus SID payloads: " << coverage.sid << '\n'
+                  << "corpus no-data frames: " << coverage.no_data << '\n'
+                  << "corpus erased frames: " << coverage.erased << '\n';
     }
 }
 
@@ -406,16 +498,43 @@ int main(int argc, char** argv) {
             std::cout << (has_avx2() ? "avx2\n" : "portable\n");
             return 0;
         }
-        const bool lifecycle = argc >= 2 && std::string(argv[1]) == "--lifecycle";
-        const int first = lifecycle ? 2 : 1;
+        const std::string mode = argc >= 2 ? argv[1] : "";
+        const bool lifecycle = mode == "--lifecycle";
+        const bool voice = mode == "--pcm16le";
+        const bool decode_only = mode == "--g729-trace";
+        const bool real = voice || decode_only;
+        const int first = voice ? 5 : (decode_only ? 4 : (lifecycle ? 2 : 1));
         const bool has_states = argc == first + 3;
-        if ((!has_states && argc != first + 2) || (lifecycle && !has_states))
+        if ((!has_states && argc != first + 2) || ((lifecycle || real) && !has_states))
             throw std::runtime_error("Usage: codec-trace BACKEND OUTPUT [DECODER_STATES]\n"
-                                     "       codec-trace --lifecycle baseline OUTPUT DECODER_STATES");
+                                     "       codec-trace --lifecycle baseline OUTPUT DECODER_STATES\n"
+                                     "       codec-trace --pcm16le INPUT CHANNELS active|vad BACKEND OUTPUT DECODER_STATES\n"
+                                     "       codec-trace --g729-trace INPUT CHANNELS BACKEND OUTPUT DECODER_STATES");
         const std::string name = argv[first];
         if (lifecycle && name != "baseline") throw std::runtime_error("Lifecycle trace requires the baseline mode");
         const Backend engine = backend(name);
         if (name.rfind("avx2-", 0) == 0 && !has_avx2()) return 77;
+
+        int channels = 0;
+        bool vad = false;
+        TraceCorpus corpus;
+        if (real) {
+            const std::string count = argv[3];
+            const auto end = count.data() + count.size();
+            const auto parsed = std::from_chars(count.data(), end, channels);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || channels < 1 || channels > 16)
+                throw std::runtime_error("Channel count must be between 1 and 16");
+            if (voice) {
+                const std::string vad_mode = argv[4];
+                if (vad_mode != "active" && vad_mode != "vad")
+                    throw std::runtime_error("PCM input mode must be active or vad");
+                vad = vad_mode == "vad";
+            }
+            if (paths_alias(argv[2], argv[first + 1]) || paths_alias(argv[2], argv[first + 2])
+                    || paths_alias(argv[first + 1], argv[first + 2]))
+                throw std::runtime_error("Input, trace and state paths must be distinct");
+            corpus = read_corpus(argv[2], decode_only, channels);
+        }
 
         std::ofstream out(argv[first + 1], std::ios::binary | std::ios::trunc);
         out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -434,6 +553,8 @@ int main(int argc, char** argv) {
                       << "lifecycle explicit invalidations: " << coverage.invalidations << '\n'
                       << "lifecycle cached history hits: " << coverage.cache_hits << '\n'
                       << "lifecycle cached history misses: " << coverage.cache_misses << '\n';
+        } else if (real) {
+            run_sequence(out, &states, engine, channels, vad, 2317U, &corpus);
         } else {
             for (uint32_t seed : {2317U, 123509U}) {
                 for (bool vad : {false, true}) {

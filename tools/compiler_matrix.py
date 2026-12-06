@@ -25,7 +25,8 @@ PULSE_PAIRS_FAMILIES = (
 )
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
 APPROXIMATE_FAMILIES = ("fixed-g1-rcm", "fixed-g1-rcm-n2", "fixed-g1-rcm-n3", "fixed-g1-rcm-n5")
-FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", *PULSE_FAMILIES, *APPROXIMATE_FAMILIES)
+ADAPTIVE_INTERP_FAMILY = "adaptive-interp-avx2"
+FIXED_WRAP_FAMILIES = ("fixed-wrap", "phi-fused", ADAPTIVE_INTERP_FAMILY, *PULSE_FAMILIES, *APPROXIMATE_FAMILIES)
 PITCH_PARALLEL_FAMILIES = tuple(f"pitch-parallel-{width}" for width in ("avx2", "avx2-madd", "vl128", "vl256", "bw512"))
 DECODER_BATCH_FAMILIES = ("decoder-batch-scalar", "decoder-batch-avx2", "decoder-batch-avx2-pairs",
                           "decoder-batch-avx2-persistent")
@@ -334,7 +335,8 @@ class MatrixRun:
                 elif variant == "pgo-portable" and family != "baseline":
                     reason = "Portable PGO is a baseline control"
                 elif (family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto")
-                      and not (variant == "lto" and family in ("fixed-wrap", *PULSE_PAIRS_FAMILIES, *APPROXIMATE_FAMILIES))):
+                      and not (variant == "lto" and family in ("fixed-wrap", ADAPTIVE_INTERP_FAMILY,
+                                                              *PULSE_PAIRS_FAMILIES, *APPROXIMATE_FAMILIES))):
                     reason = "Fixed-width ablations support O3 and Native+LTO"
                 elif family in PITCH_PARALLEL_FAMILIES and variant not in ("o3", "lto", "native-lto", "pgo-lto"):
                     reason = "Pitch Candidate Parallel supports O3, LTO, Native+LTO and PGO+LTO"
@@ -360,8 +362,9 @@ class MatrixRun:
         state_families = (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
         state_prefixes = tuple(f"{family}-" for family in state_families)
         decoder_controls = any(kind.startswith(state_prefixes) for kind, _, _ in entries)
+        interpolation = any(kind.startswith(f"{ADAPTIVE_INTERP_FAMILY}-") for kind, _, _ in entries)
         baseline_pgo = any(pgo and kind.startswith("baseline-") for kind, _, pgo in entries)
-        capture_states = decoder_controls or baseline_pgo
+        capture_states = decoder_controls or interpolation or baseline_pgo
         state_args = (self.output / "baseline-decoder.states",) if capture_states else ()
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference, *state_args)
         ref = reference.read_bytes()
@@ -377,6 +380,9 @@ class MatrixRun:
         if decoder_controls:
             self.compile("build-postfilter-residual-test", "postfilter-residual-test")
             self.run("test-postfilter-residual", self.executable("postfilter-residual-test"))
+        if interpolation:
+            self.compile("build-adaptive-interp-test", "adaptive-interp-test")
+            self.run("test-adaptive-interp", self.executable("adaptive-interp-test"))
         if any(is_approximate(kind) for kind, _, _ in entries):
             self.compile("build-fixed-g1-rcm-edges", "fixed-g1-rcm-test")
             self.run("test-fixed-g1-rcm-edges", self.executable("fixed-g1-rcm-test"))
@@ -396,7 +402,8 @@ class MatrixRun:
             self.manifest["pitch_kernels"] = [line.split()[1].rstrip(":") for line in
                                                 checks.read_text(encoding="utf-8").splitlines()
                                                 if line.startswith("PASS ")]
-        state_prefixes = tuple(f"{family}-" for family in ("baseline", "fixed-wrap", *COMBINED_ENCODERS, *state_families))
+        state_prefixes = tuple(f"{family}-" for family in ("baseline", "fixed-wrap", ADAPTIVE_INTERP_FAMILY,
+                                                           *COMBINED_ENCODERS, *state_families))
         for kind, modes, pgo in entries:
             if not pgo:
                 states = ref_states if kind.startswith(state_prefixes) else None

@@ -13,12 +13,12 @@ import uuid
 
 if __package__:
     from .linux_scheduler_counters import snapshot as scheduler_snapshot, trial_delta as scheduler_delta
-    from .compiler_matrix import (APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
+    from .compiler_matrix import (ADAPTIVE_INTERP_FAMILY, APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
                                   DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, POSTFILTER_FAMILIES,
                                   PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY, is_batched_decoder)
 else:
     from linux_scheduler_counters import snapshot as scheduler_snapshot, trial_delta as scheduler_delta
-    from compiler_matrix import (APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
+    from compiler_matrix import (ADAPTIVE_INTERP_FAMILY, APPROXIMATE_FAMILIES, COMBINED_ENCODERS, COMBINED_FAMILIES,
                                  DECODER_BATCH_FAMILIES, PITCH_PARALLEL_FAMILIES, POSTFILTER_FAMILIES,
                                  PULSE_FAMILIES, PULSE_PAIRS_FAMILIES, WRAP_PAIRS_FAMILY, is_batched_decoder)
 
@@ -211,6 +211,7 @@ def cases(group, machine):
                                                               WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
                          for variant, _ in decoder_variants]
         wrap_controls = {'o3': 'fixed-wrap', 'lto': 'fixed-wrap-lto', 'native-lto': 'fixed-wrap-native-lto'}
+        interpolation_cases = [f'{ADAPTIVE_INTERP_FAMILY}-{variant}' for variant, _ in decoder_variants]
         combined_contrasts = [
             (f'{left}-{variant}', f'{right}-{variant}')
             for variant, _ in decoder_variants
@@ -229,7 +230,8 @@ def cases(group, machine):
             )
         ]
         pairs.update({case: (f'lab-{case}', 'baseline') for case in
-                      pulse_cases + pulse_portable + encoder_o3 + pitch_lto + pitch_portable + pitch_pgo + decoder_cases})
+                      pulse_cases + pulse_portable + encoder_o3 + pitch_lto + pitch_portable + pitch_pgo
+                      + decoder_cases + interpolation_cases})
         return ({name: {'binary': exe, 'backend': backend, 'direction': 'encode'}
                  for name, (exe, backend) in pairs.items()},
                 [('baseline', x) for x in pairs if x != 'baseline']
@@ -266,6 +268,7 @@ def cases(group, machine):
                 + [(control, f'{family}-{variant}') for variant, control in decoder_variants
                    for family in (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)]
                 + combined_contrasts
+                + [(wrap_controls[variant], f'{ADAPTIVE_INTERP_FAMILY}-{variant}') for variant, _ in decoder_variants]
                 + [(f'decoder-batch-avx2-pairs-{variant}', f'{WRAP_PAIRS_FAMILY}-{variant}')
                    for variant, _ in decoder_variants]
                 + [(f'{WRAP_PAIRS_FAMILY}-{variant}', f'postfilter-residual-avx2-pairs-{variant}')
@@ -393,6 +396,7 @@ def main():
         unavailable_isa.update(name for name in configs if name.startswith('pulse-pairs-'))
         unavailable_isa.update(name for name in configs if name.startswith('decoder-batch-avx2-'))
         unavailable_isa.update(name for name in configs if name.startswith('postfilter-residual-'))
+        unavailable_isa.update(name for name in configs if name.startswith(f'{ADAPTIVE_INTERP_FAMILY}-'))
         unavailable_isa.update(name for name in configs if name.startswith(f'{WRAP_PAIRS_FAMILY}-'))
     available = {name: conf for name, conf in configs.items()
                  if name not in unavailable_isa and binary(conf.get('binary', 'lab-baseline')).is_file()}

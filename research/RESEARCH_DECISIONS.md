@@ -25,7 +25,7 @@
 
 - **EXP-102 como variante experimental.** O oráculo, os traces e a revisão matemática passaram. O contraste com voz vai isolar o efeito do kernel e medir o resultado contra B1. [Protocolo](../experiments/EXP-102-adaptive-fractional-interpolation.md)
 
-- **EXP-103 como diagnóstico opt-in.** Separamos as fases que chegam à espera com atraso das que iniciam a espera antes do horário previsto. O CI e a revisão de contagem passaram. O ensaio sob carga deve medir o custo da instrumentação. [Protocolo](../experiments/EXP-103-wake-diagnostics.md)
+- **EXP-103 como diagnóstico opt-in.** A classe que já chegou com a fase devida teve cauda maior em todas as células instrumentadas. Os testes a 4.000 chamadas tiveram atrasos mesmo com folga de CPU e zero perdas. O custo da instrumentação ficou inconclusivo. [Resultados](../experiments/EXP-103-wake-diagnostics.md)
 
 - **EXP-088 concluiu a triagem de 6.000 a 10.000 chamadas.** C4 consumiu menos CPU nos dois codecs. Prazos impediram que uma carga PCMA ou PCMU passasse para 30 minutos. O próximo teste isola a distribuição de fases. [Resultados](../experiments/EXP-088-ryzen-realtime-capacity.md)
 

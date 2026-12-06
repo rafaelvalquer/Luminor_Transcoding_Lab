@@ -35,3 +35,5 @@ O EXP-102 passou no oráculo da interpolação AVX2 e nos traces do codec. O EXP
 No EXP-095, distribuir as fases reduziu CPU nos três pares PCMA a 6.000 chamadas no Ryzen. Os atrasos e o P99,9 melhoraram em dois pares, com perda de 636 pacotes no terceiro ensaio distribuído. As duas configurações ficaram sem capacidade sustentável nessa carga. [EXP-095](../experiments/EXP-095-worker-phase-offsets.md)
 
 O EXP-104 confirmou áudio com RTP e SRTP e recriação de sessão em contêiner isolado. Os 20 ensaios cobriram A/B/C/D e rollback com duas e oito chamadas, com hashes de payload idênticos e zero falhas de autenticação. [EXP-104](../experiments/EXP-104-rtpengine-sdes.md)
+
+No EXP-103, nenhum dos 24 ensaios a 4.000 chamadas perdeu pacotes no Ryzen, e todos tiveram violações de prazo. O P99 foi maior na classe de fases já atrasadas antes do temporizador em todas as combinações instrumentadas. O custo da instrumentação ficou inconclusivo. [EXP-103](../experiments/EXP-103-wake-diagnostics.md)

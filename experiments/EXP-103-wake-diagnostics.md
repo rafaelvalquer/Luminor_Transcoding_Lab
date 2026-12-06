@@ -25,4 +25,17 @@ O retorno tardio da política começa no primeiro instante depois do horário pr
 
 `tests/bench_metrics.py` verifica as identidades de contagem com ptime de 20 ms e de 30 ms, aquecimento, fases deslocadas por worker e telemetria ligada e desligada. O teste também confere a ausência dos novos campos na configuração padrão e a rejeição em throughput. Passou em Linux GCC, Linux Clang e Windows MinGW. A revisão independente conferiu as fronteiras de classificação e os denominadores. [CI do protótipo](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47592794731)
 
-O próximo ensaio P7 deve alternar as políticas nativa e híbrida com a mesma carga e repetir o contraste com as fases dos workers deslocadas. Para estimar a perturbação da instrumentação, compare também pares com o diagnóstico desligado. As medidas nativas ficam pendentes enquanto os hosts executam as campanhas em curso. O contraste avalia o mecanismo dos atrasos em fase. A capacidade sustentável continua sujeita aos critérios de perda, prazo e CPU.
+## Ensaio a 4.000 chamadas
+
+O Ryzen executou 24 ensaios PCMA bidirecionais com o mesmo binário Native+LTO e corpus do EXP-095, 16 CPUs físicas e ptime de 20 ms. As oito combinações de temporizador nativo ou híbrido, fases coincidentes ou distribuídas e diagnóstico ligado ou desligado apareceram em cada uma das três rodadas. Cada ensaio durou 30 s após 5 s de aquecimento. O manifesto conserva a ordem executada e os argumentos do runner.
+
+Cada ensaio entregou os 12 milhões de pacotes esperados com o mesmo checksum. O pico de CPU de um worker em toda a campanha foi 43,23%. Todos os ensaios tiveram violações de prazo, entre 818 e 48.738 pacotes. As 12 execuções instrumentadas visitaram todas as fases programadas. Os valores de P99 são medianas dos três ensaios para cada célula instrumentada.
+
+| Temporizador | Fases | P99 do atraso antes da espera | P99 do atraso de retorno ao iniciar a espera em dia |
+|---|---|---:|---:|
+| Nativo | Coincidentes | 22,7 ms | 0,6 ms |
+| Nativo | Distribuídas | 36,5 ms | 0,5 ms |
+| Híbrido | Coincidentes | 27,5 ms | 0,7 ms |
+| Híbrido | Distribuídas | 47,7 ms | 0,4 ms |
+
+As fases que já chegaram ao ponto de espera com prazo vencido foram de 0,70% a 5,35% das fases visitadas por ensaio instrumentado, incluindo chegadas exatamente no horário previsto na mesma classe. A diferença de CPU média ao ligar o diagnóstico teve medianas por célula entre −2,04 e +1,19 ponto percentual. A variação de sinal e das caudas deixa inconclusivo o custo da instrumentação e a escolha de temporizador. A classe de chegada tardia reúne fila anterior, preempção e outros atrasos até a leitura do relógio e orienta a investigação desses fatores. [Métricas e ordem dos 24 ensaios](evidence/exp-103-ryzen-wake.zip)

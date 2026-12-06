@@ -34,6 +34,7 @@
 | EXP-095 | `codex/v061-exp095` | Escalonamento multicore | [Fases dos workers](../experiments/EXP-095-worker-phase-offsets.md). Gate de contagem e checksum passou no CI. Contraste sob carga pendente |
 | EXP-096 | `6d6eb92` | Matemática e qualidade | [Fixed-G1-RCM N=5](../experiments/EXP-096-fixed-g1-rcm-n5.md). Caracterização e oráculo passaram no CI. Voz e interoperabilidade pendentes |
 | EXP-097 | `codex/v061-exp097` | Recorrência de ganho do pós-filtro | [Primitiva e oráculo](../experiments/EXP-097-postfilter-agc-recurrence.md). Oráculo passou em GCC, Clang e MinGW. Primitiva isolada |
+| EXP-099 | `codex/v061-exp099` | Compiladores e validação | [Controle PGO portátil](../experiments/EXP-099-portable-pgo.md). Gate exato no Xeon e 120 ensaios. PGO portátil economizou 4,86% de CPU em decode frente a LTO |
 | EXP-100 | `codex/v061-exp100` | AGC SIMD no decoder | [Protótipo e gate](../experiments/EXP-100-batched-postfilter-agc.md). Execução pendente |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

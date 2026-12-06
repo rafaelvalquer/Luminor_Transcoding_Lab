@@ -49,7 +49,7 @@ FAMILIES = {
     **{family: ("baseline",) for family in UBSAN_FAMILIES},
     **{family: ("baseline",) for family in DECODER_BATCH_FAMILIES},
 }
-VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo", "pgo-lto")
+VARIANTS = ("o2", "o3", "novec", "native", "lto", "native-lto", "pgo-portable", "pgo", "pgo-lto")
 SUFFIX = ".exe" if os.name == "nt" else ""
 TRACE_FRAMES = 2 * 2 * 128 * (1 + 4 + 8 + 13 + 16)
 
@@ -331,6 +331,8 @@ class MatrixRun:
                 reason = None
                 if family == "phi-hoist" and variant != "o3":
                     reason = "Phi ablation is O3 only"
+                elif variant == "pgo-portable" and family != "baseline":
+                    reason = "Portable PGO is a baseline control"
                 elif (family in FIXED_WRAP_FAMILIES and variant not in ("o3", "native-lto")
                       and not (variant == "lto" and family in ("fixed-wrap", *PULSE_PAIRS_FAMILIES, *APPROXIMATE_FAMILIES))):
                     reason = "Fixed-width ablations support O3 and Native+LTO"
@@ -356,8 +358,10 @@ class MatrixRun:
 
         reference = self.output / "baseline.trace"
         state_families = (*DECODER_BATCH_FAMILIES, *POSTFILTER_FAMILIES, WRAP_PAIRS_FAMILY, *COMBINED_FAMILIES)
-        capture_states = any(kind.startswith(tuple(f"{family}-" for family in state_families))
-                             for kind, _, _ in entries)
+        state_prefixes = tuple(f"{family}-" for family in state_families)
+        decoder_controls = any(kind.startswith(state_prefixes) for kind, _, _ in entries)
+        baseline_pgo = any(pgo and kind.startswith("baseline-") for kind, _, pgo in entries)
+        capture_states = decoder_controls or baseline_pgo
         state_args = (self.output / "baseline-decoder.states",) if capture_states else ()
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference, *state_args)
         ref = reference.read_bytes()
@@ -370,6 +374,7 @@ class MatrixRun:
             self.manifest["reference"].update(decoder_state_sha256=digest(ref_states),
                                               decoder_state_bytes=len(ref_states))
             state_args[0].unlink()
+        if decoder_controls:
             self.compile("build-postfilter-residual-test", "postfilter-residual-test")
             self.run("test-postfilter-residual", self.executable("postfilter-residual-test"))
         if any(is_approximate(kind) for kind, _, _ in entries):
@@ -404,7 +409,8 @@ class MatrixRun:
                 self.train(kind, modes)
             self.configure("configure-use", use=True)
             for kind, modes in pgo_entries:
-                self.validate(kind, modes, ref)
+                states = ref_states if kind.startswith("baseline-") else None
+                self.validate(kind, modes, ref, states)
         self.save()
 
 

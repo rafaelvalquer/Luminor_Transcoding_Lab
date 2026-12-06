@@ -182,6 +182,7 @@ def cases(group, machine):
             'baseline-native-control': ('lab-baseline-native', 'baseline'),
             'baseline-lto-control': ('lab-baseline-lto', 'baseline'),
             'baseline-native-lto': ('lab-baseline-native-lto', 'baseline'),
+            'baseline-pgo-portable': ('lab-baseline-pgo-portable', 'baseline'),
             'baseline-pgo': ('lab-baseline-pgo', 'baseline'),
             'baseline-pgo-lto': ('lab-baseline-pgo-lto', 'baseline'),
             'scalar': ('lab-candidate', 'scalar'),
@@ -242,7 +243,9 @@ def cases(group, machine):
                    for case in pulse_cases + pitch_lto]
                 + [('pitch-static-native-lto', case) for case in pitch_lto]
                 + [('baseline-o3', f'baseline-{variant}') for variant in
-                   ('native-control', 'lto-control', 'native-lto', 'pgo', 'pgo-lto')]
+                   ('native-control', 'lto-control', 'native-lto', 'pgo-portable', 'pgo', 'pgo-lto')]
+                + [('baseline-lto-control', 'baseline-pgo-portable'),
+                   ('baseline-pgo-portable', 'baseline-pgo')]
                 + [('baseline-native-lto', case) for case in pitch_lto + pulse_cases]
                 + [('baseline-o3', case) for case in encoder_o3]
                 + [(control, case) for control in ('baseline-lto-control', 'fixed-wrap-lto')

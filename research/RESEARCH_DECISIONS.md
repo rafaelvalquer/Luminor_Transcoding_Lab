@@ -18,3 +18,5 @@
 - **EXP-097 validado como primitiva.** O oráculo inclui o ganho final e o bypass por lane. O custo líquido depende da integração com síntese e dispersão. [Protocolo](../experiments/EXP-097-postfilter-agc-recurrence.md)
 
 - **EXP-093 confirma B1 por carga.** LTO portátil permanece B1 bidirecional no Xeon. Native+PGO é a referência de decode na grade com voz. A síntese de curto prazo segue para a composição e medição de prazos. [Relatório](../experiments/EXP-093-xeon-voice-pgo.md)
+
+- **EXP-099 separa PGO e ISA.** O PGO portátil liderou o decode entre os quatro controles testados. O efeito bidirecional frente a LTO portátil ficou inconclusivo. [Relatório](../experiments/EXP-099-portable-pgo.md)

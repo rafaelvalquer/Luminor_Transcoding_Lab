@@ -110,9 +110,9 @@ def trial_record(directory, repeat, case, position, provenance, binary, csv_row)
         config[field] = value
     metrics = trial_metrics(raw["metrics"])
     for field, csv_value in csv_row.items():
-        if field in metrics and field != "workers":
+        if field in METRIC_FIELDS:
             value = None if csv_value == "" else json.loads(csv_value)
-            if value != metrics[field]:
+            if value != metrics.get(field):
                 raise ValueError(f"CSV and trial disagree on {field}")
     for field in ("calls", "workers"):
         if field in csv_row and config[field] != int(csv_row[field]):
@@ -223,8 +223,9 @@ def export(directories, targets, expected_rounds=None):
     if not trials:
         raise ValueError("No complete rounds")
     completed = {key[0] for key in trials}
+    incomplete = omitted - completed
     if expected_rounds is not None:
-        if len(plans) != len(directories) or completed != set(range(1, expected_rounds + 1)):
+        if len(plans) != len(directories) or incomplete or completed != set(range(1, expected_rounds + 1)):
             raise ValueError("Evidence does not cover every planned round")
         reference_config = next(iter(configs.values()))
         if any(config != reference_config for config in configs.values()):
@@ -232,7 +233,7 @@ def export(directories, targets, expected_rounds=None):
     return {"schema": 1, "provenance": reference, "binaries": binaries,
             "plans": plans,
             "trials": [trials[key] for key in sorted(trials)],
-            "incomplete_rounds": sorted(omitted - completed)}
+            "incomplete_rounds": sorted(incomplete)}
 
 
 def main():

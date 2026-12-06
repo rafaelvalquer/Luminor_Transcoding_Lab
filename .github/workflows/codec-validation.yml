@@ -85,6 +85,17 @@ jobs:
                           assert {'-Werror=missing-profile', '-Werror=coverage-mismatch'} <= set(argv), argv
           print('GCC PGO consumed distinct portable and native profiles with exact decoder states.')
           PY
+      - name: Decoder context lifecycle and lane ownership
+        run: >-
+          python3 tools/validate_decoder_lifecycle.py --output build/ci/lifecycle --matrix-manifest build/ci/manifest.json
+          build/ci/build/bin/codec-trace-baseline
+          build/ci/build/bin/codec-trace-decoder-batch-avx2-persistent-o3
+          build/ci/build/bin/codec-trace-pulse-pairs-fused-decoder-persistent-residual-o3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decoder-lifecycle-linux-${{ matrix.cc }}
+          path: build/ci/lifecycle/manifest.json
       - name: Strict ASan and UBSan for the isolated decoder kernels
         run: |
           ${{ matrix.cc }} -O1 -g -DLUM_TEST_SYNTHESIS_PAIRS -fsanitize=address,undefined \
@@ -141,6 +152,17 @@ jobs:
         run: |
           gcc -O2 -Inative tests/postfilter_agc_test.c -o build/agc-check.exe
           build/agc-check.exe
+      - name: Decoder context lifecycle and lane ownership
+        run: >-
+          python tools/validate_decoder_lifecycle.py --output build/ci/lifecycle --matrix-manifest build/ci/manifest.json
+          build/ci/build/bin/codec-trace-baseline.exe
+          build/ci/build/bin/codec-trace-decoder-batch-avx2-persistent-o3.exe
+          build/ci/build/bin/codec-trace-pulse-pairs-indexed-target-decoder-persistent-residual-o3.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decoder-lifecycle-windows
+          path: build/ci/lifecycle/manifest.json
       - name: Metrics, backend and export
         run: |
           cmake --build build/ci/build --target lab-baseline --parallel 2

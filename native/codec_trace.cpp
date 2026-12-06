@@ -21,6 +21,7 @@ extern "C" {
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef LAB_CANDIDATE
@@ -119,9 +120,16 @@ struct CorpusCoverage {
 };
 
 bool paths_alias(const std::filesystem::path& first, const std::filesystem::path& second) {
-    return std::filesystem::weakly_canonical(first) == std::filesystem::weakly_canonical(second)
-        || (std::filesystem::exists(first) && std::filesystem::exists(second)
-            && std::filesystem::equivalent(first, second));
+    if (std::filesystem::weakly_canonical(first) == std::filesystem::weakly_canonical(second))
+        return true;
+    std::error_code error;
+    const bool equivalent = std::filesystem::equivalent(first, second, error);
+    // MinGW can report a symlink as existing while opening its missing target fails.
+    if (error == std::errc::no_such_file_or_directory)
+        return false;
+    if (error)
+        throw std::filesystem::filesystem_error("cannot check file equivalence", first, second, error);
+    return equivalent;
 }
 
 #ifdef LAB_DECODER_BATCH

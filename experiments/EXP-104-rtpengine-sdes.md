@@ -18,6 +18,6 @@ docker run --rm --network none -v "<checkout>:/work:ro" -v "<inputs>:/inputs:ro"
   --srtp --reference-report /evidence/plain/report.json --output /evidence/secure
 ```
 
-O contraste compara hashes por fase, chamada, direção e ordinal utilizando os mesmos arquivos e parâmetros de pacing. A sequência apaga e recria a primeira chamada com novo par de sockets, novos SSRCs e novas chaves. As chamadas restantes mantêm seus sockets, chaves e estado SRTP durante a transição. Repita a comparação com oito chamadas e, em uma execução posterior, com as variantes A/B/C/D do EXP-086 e a repetição de A.
+O contraste RTP/SRTP exige os mesmos hashes de daemon e biblioteca, os mesmos arquivos e os mesmos parâmetros de pacing. A comparação de payload usa fase, chamada, direção e ordinal. A sequência exige que a exclusão retorne sucesso sem aviso e confirma pelo comando `list` que somente as chamadas preservadas seguem ativas. A primeira chamada então é recriada com novos sockets, SSRCs e chaves. As chamadas restantes mantêm seus sockets, chaves e estado SRTP durante a transição. Repita com oito chamadas. O contraste A/B/C/D e a repetição de A com o mesmo transporte podem usar as bibliotecas distintas do EXP-086. [Comandos NG delete e list](https://github.com/sipwise/rtpengine/blob/mr12.5.1.31/docs/ng_control_protocol.md#delete-message)
 
 **Estado.** Protótipo em revisão. A negociação com o daemon, a comparação dos hashes com voz real e o comportamento sob carga aguardam execução em contêiner.

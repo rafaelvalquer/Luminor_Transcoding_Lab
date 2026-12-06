@@ -37,6 +37,7 @@ SDES_CRYPTO = re.compile(rf'a=crypto:([1-9][0-9]{{0,8}}) {SDES_SUITE} inline:([A
 
 
 def command(control, payload, sensitive=False):
+    name = payload['command']
     cookie = uuid4().hex.encode()
     control.send(cookie + b' ' + json.dumps(payload).encode())
     response = control.recv(65536)
@@ -49,10 +50,13 @@ def command(control, payload, sensitive=False):
         if sensitive:
             raise RuntimeError('Invalid RTPengine SDES response') from None
         raise
-    if not isinstance(status, dict) or status.get('result') not in {'ok', 'pong'}:
+    expected = 'pong' if name == 'ping' else 'ok'
+    if not isinstance(status, dict) or status.get('result') != expected:
         if sensitive:
-            raise RuntimeError(f'RTPengine rejected the SDES {payload["command"]}')
-        raise RuntimeError(f'RTPengine rejected {payload["command"]}: {status}')
+            raise RuntimeError(f'RTPengine rejected the SDES {name}')
+        raise RuntimeError(f'RTPengine rejected {name}: {status}')
+    if 'warning' in status and (sensitive or name in {'delete', 'list'}):
+        raise RuntimeError(f'RTPengine returned a warning for {name}')
     return status
 
 
@@ -137,14 +141,14 @@ def cpu_ticks(pid):
     return int(fields[11]) + int(fields[12])
 
 
-def connect_control(control, process):
+def connect_control(control, process, sensitive=False):
     control.connect(CONTROL)
     control.settimeout(0.1)
     for attempt in range(30):
         if process.poll() is not None:
             raise RuntimeError('RTPengine exited before answering ping')
         try:
-            command(control, {'command': 'ping'})
+            command(control, {'command': 'ping'}, sensitive=sensitive)
             control.settimeout(3)
             return
         except (TimeoutError, ConnectionRefusedError):
@@ -178,15 +182,30 @@ def offer_answer(control, dialogue, pcma, g729, srtp=None):
     return (toward_g729, toward_pcma), security
 
 
-def delete_dialogue(control, dialogue):
-    command(control, {**dialogue, 'command': 'delete', 'to-tag': 'g729', 'delete delay': 0})
+def delete_dialogue(control, dialogue, sensitive=False):
+    flags = [*dialogue.get('flags', []), 'fatal']
+    command(control, {**dialogue, 'command': 'delete', 'to-tag': 'g729', 'delete delay': 0, 'flags': flags},
+            sensitive=sensitive)
+
+
+def verify_active_calls(control, expected, sensitive=False):
+    # This dedicated daemon has at most 16 calls. The limit leaves room to detect extras.
+    result = command(control, {'command': 'list', 'limit': 32}, sensitive=sensitive)
+    calls = result.get('calls')
+    if not isinstance(calls, list) or any(not isinstance(call, str) for call in calls):
+        raise RuntimeError('Invalid RTPengine active-call list')
+    active = sorted(calls)
+    if active != sorted(expected):
+        raise RuntimeError('RTPengine active calls differ from expected survivors after delete')
+    return active
 
 
 def exercise(process, encoded, pcma_input, packets, srtp=None):
+    sensitive = srtp is not None
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control, \
          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as pcma, \
          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as g729:
-        connect_control(control, process)
+        connect_control(control, process, sensitive=sensitive)
         for endpoint in (pcma, g729):
             endpoint.bind((LOOPBACK, 0))
             endpoint.settimeout(0.5)
@@ -220,7 +239,7 @@ def exercise(process, encoded, pcma_input, packets, srtp=None):
             for (_, seq_a, ts_a), (_, seq_b, ts_b) in zip(rows, rows[1:]):
                 if (seq_b - seq_a) & 0xffff != 1 or (ts_b - ts_a) & 0xffffffff != 160:
                     raise RuntimeError(f'{name}: RTP discontinuity {seq_a}/{ts_a} to {seq_b}/{ts_b}')
-        delete_dialogue(control, dialogue)
+        delete_dialogue(control, dialogue, sensitive=sensitive)
     return {'packets_per_direction': packets, 'wall_s': elapsed, 'cpu_s': (after - before) / os.sysconf('SC_CLK_TCK'),
             'payload_sha256': {name: sha256(b''.join(row[0] for row in rows)).hexdigest() for name, rows in received.items()},
             'packet_sha256': {name: [sha256(row[0]).hexdigest() for row in rows] for name, rows in received.items()}}
@@ -418,13 +437,15 @@ def stream_timing(started, sends, arrivals, complete):
 def exercise_multicall(process, encoded, pcma_input, packets, number, pacing=DEFAULT_PACING, record_timestamps=False,
                        srtp=None):
     corpus = {'pcma': pcma_input, 'g729': encoded}
+    sensitive = srtp is not None
     with ExitStack() as stack:
         control = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-        connect_control(control, process)
+        connect_control(control, process, sensitive=sensitive)
         calls = [make_call(stack, control, i, 0, packets, srtp) for i in range(number)]
         before = pace_phase(process, calls, corpus, packets, pacing, record_timestamps)
         original = calls[0]
-        delete_dialogue(control, original.dialogue)
+        delete_dialogue(control, original.dialogue, sensitive=sensitive)
+        survivors = verify_active_calls(control, [call.name for call in calls[1:]], sensitive=sensitive)
         # Keep the old ports bound until the replacement has bound distinct endpoints.
         calls[0] = make_call(stack, control, original.index, 1, packets, srtp)
         for endpoint in original.endpoints.values():
@@ -432,10 +453,11 @@ def exercise_multicall(process, encoded, pcma_input, packets, number, pacing=DEF
         original.security.clear()
         after = pace_phase(process, calls, corpus, packets, pacing, record_timestamps)
         for call in calls:
-            delete_dialogue(control, call.dialogue)
+            delete_dialogue(control, call.dialogue, sensitive=sensitive)
         reset_exact = (before['rtp_exact'] and after['rtp_exact']
                        and before['packet_sha256'][original.name] == after['packet_sha256'][original.name])
     return {'calls': number, 'packets_per_call_direction_phase': packets, 'recreated_call': original.name,
+            'active_calls_before_recreation': survivors,
             'pacing': pacing, 'recreation_exact': reset_exact, 'phases': {'before': before, 'after': after}}
 
 
@@ -445,6 +467,10 @@ def compare_multicall(result, reference):
             raise RuntimeError(f'Reference differs in {key}')
     if result.get('pacing', DEFAULT_PACING) != reference.get('pacing', DEFAULT_PACING):
         raise RuntimeError('Reference differs in pacing')
+    if ('srtp' in result) != ('srtp' in reference):
+        for component in ('rtpengine_sha256', 'library_sha256'):
+            if not result.get(component) or result[component] != reference.get(component):
+                raise RuntimeError(f'RTP/SRTP comparison requires matching {component}')
     if not result.get('recreation_exact', True) or not reference.get('recreation_exact', True):
         raise RuntimeError('Reference comparison requires two complete RTP phases with exact recreation')
     for phase, output in result['phases'].items():

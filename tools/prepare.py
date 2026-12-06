@@ -429,6 +429,18 @@ void lum_finish_postfilter_agc(bcg729DecoderChannelContextStruct *decoderChannel
 '''
 
 
+def add_adaptive_interpolation(source, signature):
+    source = replace(source, '#include "codebooks.h"', '''#include "codebooks.h"
+#ifdef LUM_ADAPTIVE_INTERP_AVX2
+#include "adaptive_interp_avx2.h"
+_Static_assert(L_SUBFRAME == 40 && L_PAST_EXCITATION == 154, "unexpected adaptive interpolation geometry");
+#endif''')
+    return replace(source, signature, signature + '''
+#ifdef LUM_ADAPTIVE_INTERP_AVX2
+\tif (lum_try_adaptive_interp(excitationVector, intPitchDelay, fracPitchDelay, b30)) return;
+#endif''')
+
+
 def make_fixed_wrap(base, tree):
     if tree.exists():
         shutil.rmtree(tree)
@@ -437,6 +449,15 @@ def make_fixed_wrap(base, tree):
     source = add_postfilter_residual(postfilter.read_text(encoding='utf-8'))
     source = split_postfilter_synthesis(add_postfilter_stage_profile(source))
     postfilter.write_text(add_postfilter_agc_stages(source), encoding='utf-8', newline='\n')
+    for name, signature in (
+        ('adaptativeCodebookSearch.c',
+         'void generateAdaptativeCodebookVector(word16_t excitationVector[], int16_t intPitchDelay, int16_t fracPitchDelay)\n{'),
+        ('decodeAdaptativeCodeVector.c',
+         'void computeAdaptativeCodebookVector(word16_t *excitationVector, int16_t fracPitchDelay, int16_t intPitchDelay) {'),
+    ):
+        path = tree / 'src' / name
+        source = add_adaptive_interpolation(path.read_text(encoding='utf-8'), signature)
+        path.write_text(source, encoding='utf-8', newline='\n')
     replacements = {
         'adaptativeCodebookSearch.c': [
             ('MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j])',

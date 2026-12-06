@@ -27,3 +27,5 @@ O EXP-096 adicionou N=5 à grade Fixed-G1-RCM, com 125 combinações por subquad
 A matriz com voz do EXP-093 manteve LTO portátil como B1 bidirecional no Xeon. Native+PGO liderou o decode entre os controles. A síntese de curto prazo LTO economizou 22,12% no decode contra esse controle de direção e 4,82% no bidirecional contra LTO portátil upstream. [EXP-093](../experiments/EXP-093-xeon-voice-pgo.md)
 
 O controle PGO portátil do EXP-099 preservou PCM, bitstream e estado e economizou 4,86% em decode frente ao LTO portátil no Xeon. O melhor B1 bidirecional validado continua sendo LTO portátil. [EXP-099](../experiments/EXP-099-portable-pgo.md)
+
+O EXP-094 economizou 1,97% frente a C7. O AGC do EXP-100 economizou 3,77% no decode e 0,45% no bidirecional frente ao seu controle. Os 30 ensaios PCMA no Ryzen terminaram sem capacidade sustentável confirmada de 6.000 a 10.000 chamadas. [EXP-094](../experiments/EXP-094-partial-postfilter-synthesis.md) · [EXP-100](../experiments/EXP-100-batched-postfilter-agc.md) · [EXP-088](../experiments/EXP-088-ryzen-realtime-capacity.md)

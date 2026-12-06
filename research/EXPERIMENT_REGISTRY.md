@@ -24,18 +24,18 @@
 | EXP-085 | `702c4d5` | Perfil do pós-filtro | [Oito fases instrumentadas](../experiments/EXP-085-postfilter-stage-profile.md). Síntese de curto prazo, tilt e ganho lideraram em três entradas |
 | EXP-086 | `codex/v061-exp086` | Controles Debian do RTPengine | [Protocolo](../experiments/EXP-086-rtpengine-debian-controls.md). Hashes iguais em A/B/C/D e rollback com uma, duas e oito chamadas. Carga sustentada e SRTP pendentes |
 | EXP-087 | `codex/v061-exp087` | Escalonamento, steal e throttling no Xeon | [Protocolo](../experiments/EXP-087-xeon-scheduler-counters.md). 100 ensaios de escalonamento no Xeon. C7/B1 com voz e checksums iguais, prazos violados em todas as cargas testadas |
-| EXP-088 | `codex/v061-exp088` | Capacidade sustentável no Ryzen | [Protocolo](../experiments/EXP-088-ryzen-realtime-capacity.md). Worker placement, três gates de prazo e confirmação de 30 minutos |
+| EXP-088 | `codex/v061-exp088` | Capacidade sustentável no Ryzen | [Protocolo](../experiments/EXP-088-ryzen-realtime-capacity.md). Etapa PCMA concluída em 30 ensaios, sem capacidade confirmada. PCMU em andamento |
 | EXP-089 | `a955d27`, `86ca1be` | Ocupação do decoder com pacing | [Triagem Ryzen](../experiments/EXP-089-paced-decoder-occupancy.md). 144 ensaios, fração de quadros SIMD de 0% a 80% |
 | EXP-090 | `1d5c733`, `14383de` | Síntese AVX2 para lotes parciais | [Triagem com pacing e throughput](../experiments/EXP-090-partial-decoder-synthesis.md). Economia de 7,09% e 8,02% no decode com lotes de quatro e seis |
 | EXP-091 | `codex/v061-exp091` | Síntese de curto prazo do pós-filtro | [Gate e contrastes](../experiments/EXP-091-batched-postfilter-synthesis.md). Gate O3 e Native+LTO passou. Redução de CPU no Ryzen de 11,41% em decode e 1,51% no bidirecional contra o braço em pares |
 | EXP-092 | `c665bde` | Matemática e encoder | [Limite por passagem](../experiments/EXP-092-whole-pass-bound.md). Exatidão conferida e descarte previsto abaixo de 0,34% em voz real |
 | EXP-093 | `7c4bf45` | Compiladores e Xeon | [Matriz com voz](../experiments/EXP-093-xeon-voice-pgo.md). LTO portátil liderou encode e bidirecional. Síntese de curto prazo economizou 4,82% contra o B1 bidirecional |
-| EXP-094 | `codex/v061-exp094` | Síntese de curto prazo em lotes parciais | [Protótipo e contrastes](../experiments/EXP-094-partial-postfilter-synthesis.md). Gate O3 passou nas três plataformas. Desempenho pendente |
+| EXP-094 | `codex/v061-exp094` | Síntese de curto prazo em lotes parciais | [Protótipo e contrastes](../experiments/EXP-094-partial-postfilter-synthesis.md). Gate exato no Xeon e economia de 1,97% frente a C7 no bidirecional |
 | EXP-095 | `codex/v061-exp095` | Escalonamento multicore | [Fases dos workers](../experiments/EXP-095-worker-phase-offsets.md). Gate de contagem e checksum passou no CI. Contraste sob carga pendente |
 | EXP-096 | `6d6eb92` | Matemática e qualidade | [Fixed-G1-RCM N=5](../experiments/EXP-096-fixed-g1-rcm-n5.md). Caracterização e oráculo passaram no CI. Voz e interoperabilidade pendentes |
 | EXP-097 | `codex/v061-exp097` | Recorrência de ganho do pós-filtro | [Primitiva e oráculo](../experiments/EXP-097-postfilter-agc-recurrence.md). Oráculo passou em GCC, Clang e MinGW. Primitiva isolada |
 | EXP-098 | `fefc290` | Decoder persistente | [Ciclo de vida e lanes](../experiments/EXP-098-decoder-context-lifecycle.md). Gate de recriação e estado integrado |
 | EXP-099 | `codex/v061-exp099` | Compiladores e validação | [Controle PGO portátil](../experiments/EXP-099-portable-pgo.md). Gate exato no Xeon e 120 ensaios. PGO portátil economizou 4,86% de CPU em decode frente a LTO |
-| EXP-100 | `codex/v061-exp100` | AGC SIMD no decoder | [Protótipo e gate](../experiments/EXP-100-batched-postfilter-agc.md). Execução pendente |
+| EXP-100 | `cbe4eb5` | AGC em lote | [Ablação Xeon](../experiments/EXP-100-batched-postfilter-agc.md). Gate exato e economia de 3,77% em decode e 0,45% no bidirecional |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

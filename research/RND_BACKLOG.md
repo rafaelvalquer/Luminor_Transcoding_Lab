@@ -10,8 +10,8 @@
 | P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused. EXP-092 encontrou baixa incidência em voz real | Retomar com um piso de energia mais seletivo e evidência de cobertura |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
 | P6 | Síntese de curto prazo em lote, EXP-091 | Gate O3/Native+LTO e voz passaram. Triagem contra EXP-081 positiva | No Xeon, 4,82% contra B1 no bidirecional. Composição com encoder, Ryzen B1 direto e pacing |
-| P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | Gates de código passaram | Pacing dos lotes parciais e custo líquido da integração AGC |
-| P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. Ryzen em teste | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
+| P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | EXP-094 e EXP-100 medidos no Xeon | Confirmação longa, pacing e Ryzen |
+| P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. Ryzen PCMA concluiu a triagem sem capacidade confirmada. PCMU em andamento | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
 | P7 | Distribuir fases, EXP-095 | Contagem e checksum conferidos | Comparar filas e prazos com o mesmo executável nos dois braços |
 | P9 | RTPengine isolado | Loopback e recriação com duas e oito chamadas passaram | Medir carga sustentada e SRTP. Auditar integração do decoder em lote |
 | P10 | PGO portátil para bcg729, EXP-099 | Controle e gate GCC Linux implementados | Confirmar o CI e medir O3, LTO, PGO portátil e Native+PGO com avaliação independente do treinamento |

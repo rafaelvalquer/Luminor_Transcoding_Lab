@@ -24,4 +24,14 @@ python tools/measure_research.py decoder-occupancy --build-dir BUILD --environme
 
 O gate compara PCM, bitstream e estado quadro a quadro. Em host AVX2, exige contagens de síntese de curto prazo realmente executada em lotes completos e parciais. O contador de ocupação do benchmark identifica o despacho da primeira síntese e a distribuição de largura. O trace mede separadamente o despacho do pós-filtro, que depende também do limite dos coeficientes.
 
-O snapshot `708107c` passou nos gates O3 de Linux GCC, Linux Clang e Windows MinGW. A campanha de desempenho e a equivalência em voz real seguem pendentes. [CI](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47520342965)
+## Resultado Xeon com LTO portátil
+
+O snapshot `708107c` passou no CI de Linux GCC, Linux Clang e Windows MinGW. No Xeon com GCC 14.2, os sete executáveis passaram no trace comum de 21.504 quadros e 41.438.208 bytes de estado. O decoder isolado e a composição com Fused executaram cada um 5.546 subquadros em síntese de curto prazo AVX2, dos quais 2.296 em lotes parciais. [CI](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47520342965)
+
+O bidirecional usou dez rodadas alternadas de 5 s após 2 s de aquecimento, 200 chamadas PCMA, ptime de 20 ms, WAV EN e G.729 congelados, um worker na CPU lógica 0. O braço Fused com síntese parcial e pós-filtro curto obteve 11,126 µs por quadro e 89.859 quadros/s. Economizou 1,95% de CPU frente à mesma composição com síntese curta escalar [95% exploratório, 1,76%, 2,20%] e 1,97% frente a C7 [1,86%, 2,25%]. A troca isolada para síntese parcial sem o novo pós-filtro foi inconclusiva frente a C7 no throughput com lotes cheios.
+
+Frente ao bcg729 LTO portátil, a economia pareada foi 11,01% [9,03%, 22,25%]. Os tempos do baseline variaram conforme a posição na rodada. A mediana de economia foi 9,03% quando o baseline rodou primeiro e 22,25% quando rodou por último. O ganho sobre C7 foi mais estável. A confirmação longa precisa balancear melhor a ordem, registrar a variação e testar a meta de 10%.
+
+No decode sob pacing de 20 ms, cinco repetições por braço com 100 chamadas escalonadas preencheram grupos de cinco. O candidato economizou 4,15% de CPU por quadro frente ao EXP-090 e 8,80% frente ao EXP-091. A primeira síntese AVX2 processou todos os quadros do candidato em cada repetição. Todos os braços entregaram todos os pacotes nos prazos nessa triagem. Com 160 chamadas, os grupos tinham oito lanes. O candidato economizou 7,17% frente ao EXP-090 e 0,69% frente ao EXP-091, com 240 pacotes atrasados em um ensaio e zero perdas. Essas janelas de 5 s medem comportamento de lotes e deixam a capacidade sustentável em aberto.
+
+Os logs originais estão no diretório local do ensaio `exp094-xeon-20261205T173549Z`. O arquivo de evidência preserva os 70 registros por ensaio, hashes e resumo sem os identificadores do host. A próxima rodada deve incluir voz real no trace do decoder, os tamanhos quatro, seis e sete sob pacing e o contraste direto com Indexed Target no Ryzen. [Manifesto e métricas por ensaio](evidence/exp-094-xeon-partial-postfilter.zip)

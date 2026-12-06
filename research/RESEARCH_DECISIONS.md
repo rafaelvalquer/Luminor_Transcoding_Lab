@@ -20,3 +20,5 @@
 - **EXP-093 confirma B1 por carga.** LTO portátil permanece B1 bidirecional no Xeon. Native+PGO é a referência de decode na grade com voz. A síntese de curto prazo segue para a composição e medição de prazos. [Relatório](../experiments/EXP-093-xeon-voice-pgo.md)
 
 - **EXP-099 separa PGO e ISA.** O PGO portátil liderou o decode entre os quatro controles testados. O efeito bidirecional frente a LTO portátil ficou inconclusivo. [Relatório](../experiments/EXP-099-portable-pgo.md)
+
+- **EXP-100 experimental.** O AGC AVX2 preservou PCM, bitstream e estado no Xeon e reduziu CPU na triagem. A composição e os prazos seguem em pesquisa. [Relatório](../experiments/EXP-100-batched-postfilter-agc.md)

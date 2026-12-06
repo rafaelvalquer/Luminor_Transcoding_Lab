@@ -56,3 +56,5 @@ No pacing de voz do Xeon, B1 e C7 entregaram todos os pacotes com hashes iguais 
 Na matriz com voz do Xeon, LTO portátil teve 12,220 µs por quadro no bidirecional. A síntese de curto prazo com as mesmas flags teve 11,650 µs, economia pareada de 4,82% [4,65%, 4,94%]. Frente a Native+LTO+PGO, a economia foi de 12,58% [12,40%, 12,75%]. As comparações são de throughput. [EXP-093](experiments/EXP-093-xeon-voice-pgo.md)
 
 Na ablação de ISA e PGO do Xeon, PGO portátil obteve 4,239 µs/quadro no decode, economia pareada de 4,86% frente a LTO portátil. Em encode e bidirecional, LTO portátil teve as menores medianas da grade. [EXP-099](experiments/EXP-099-portable-pgo.md)
+
+Fused com síntese parcial de curto prazo economizou 1,97% frente a C7 na triagem do Xeon. AGC vetorizado acrescentou 3,77% de economia em decode e 0,45% no bidirecional contra seu controle em pares. No Ryzen, PCMA concluiu 30 ensaios sem capacidade sustentável confirmada. [EXP-094](experiments/EXP-094-partial-postfilter-synthesis.md) · [EXP-100](experiments/EXP-100-batched-postfilter-agc.md) · [EXP-088](experiments/EXP-088-ryzen-realtime-capacity.md)

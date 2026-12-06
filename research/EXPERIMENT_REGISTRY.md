@@ -40,5 +40,6 @@
 | EXP-101 | `codex/v061-exp101` | Estatística e Xeon | [Confirmação balanceada](../experiments/EXP-101-xeon-balanced-confirmation.md). Campanha longa em execução. Exportador verificado com amostra das rodadas |
 | EXP-102 | `codex/v061-exp102` | Interpolação fracionária do codebook adaptativo | [Protótipo e gate](../experiments/EXP-102-adaptive-fractional-interpolation.md). Oráculo e traces passaram no CI. Contraste de CPU com voz pendente |
 | EXP-103 | `codex/v061-exp103` | Escalonamento em tempo real | [Diagnóstico da espera](../experiments/EXP-103-wake-diagnostics.md). Contagem e métricas passaram no CI. Custo da instrumentação sob carga pendente |
+| EXP-104 | `codex/v061-exp104` | SRTP SDES no RTPengine | [Piloto](../experiments/EXP-104-rtpengine-sdes.md). Autenticação, comparação de payload e recriação em loopback |
 
 Os experimentos anteriores ficam em [experiments/](../experiments/). O próximo identificador será confirmado contra as referências Git e o registro antes de uso.

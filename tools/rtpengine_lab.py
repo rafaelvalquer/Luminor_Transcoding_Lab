@@ -1,6 +1,8 @@
 """Exercise PCMA/G.729 calls on an isolated userspace RTPengine daemon."""
 
 import argparse
+from base64 import b64decode, b64encode
+from binascii import Error as Base64Error
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -9,6 +11,8 @@ import json
 import os
 from pathlib import Path
 from random import Random
+import re
+from secrets import token_bytes
 from selectors import EVENT_READ, DefaultSelector
 import socket
 import struct
@@ -24,37 +28,100 @@ MEDIA = {'pcma': (8, 160), 'g729': (18, 20)}
 SOURCE = {'pcma': 'g729', 'g729': 'pcma'}
 PACKET_INTERVAL_NS = 20_000_000
 DEFAULT_PACING = {'stagger_ns': PACKET_INTERVAL_NS, 'jitter_ns': 0, 'jitter_seed': 174}
+SDES_SUITE = 'AES_CM_128_HMAC_SHA1_80'
+SDES_KEY_LEN = 30  # 16-byte master key followed by a 14-byte master salt
+SDES_TAG_LEN = 10
+SDES_PROFILE = 'RTP/SAVP'
+SDES_LIBRARY_VERSION = '0.12.0'
+SDES_CRYPTO = re.compile(rf'a=crypto:([1-9][0-9]{{0,8}}) {SDES_SUITE} inline:([A-Za-z0-9+/]{{40}})')
 
 
-def command(control, payload):
+def command(control, payload, sensitive=False):
     cookie = uuid4().hex.encode()
     control.send(cookie + b' ' + json.dumps(payload).encode())
     response = control.recv(65536)
     echoed, _, result = response.partition(b' ')
     if echoed != cookie:
         raise RuntimeError('Mismatched RTPengine control response')
-    status = json.loads(result)
-    if status['result'] not in {'ok', 'pong'}:
+    try:
+        status = json.loads(result)
+    except ValueError:
+        if sensitive:
+            raise RuntimeError('Invalid RTPengine SDES response') from None
+        raise
+    if not isinstance(status, dict) or status.get('result') not in {'ok', 'pong'}:
+        if sensitive:
+            raise RuntimeError(f'RTPengine rejected the SDES {payload["command"]}')
         raise RuntimeError(f'RTPengine rejected {payload["command"]}: {status}')
     return status
 
 
-def sdp(port, payload, codec):
+def sdp(port, payload, codec, key=None, tag=1):
+    profile = SDES_PROFILE if key is not None else 'RTP/AVP'
     lines = ['v=0', f'o=lab 1 1 IN IP4 {LOOPBACK}', 's=Luminor', f'c=IN IP4 {LOOPBACK}', 't=0 0',
-             f'm=audio {port} RTP/AVP {payload}', f'a=rtpmap:{payload} {codec}/8000', 'a=ptime:20']
+             f'm=audio {port} {profile} {payload}', f'a=rtpmap:{payload} {codec}/8000', 'a=ptime:20']
     if payload == 18:
         lines.append('a=fmtp:18 annexb=no')
+    if key is not None:
+        lines.append(f'a=crypto:{tag} {SDES_SUITE} inline:{b64encode(key).decode("ascii")}')
     return '\r\n'.join(lines) + '\r\n'
 
 
-def media_relay(response, payload):
-    lines = response['sdp'].splitlines()
-    if any(line.startswith('c=') and line != f'c=IN IP4 {LOOPBACK}' for line in lines):
+def media_relay(lines, payload, profile):
+    connections = [line for line in lines if line.startswith('c=')]
+    if not connections or any(line != f'c=IN IP4 {LOOPBACK}' for line in connections):
         raise RuntimeError('RTPengine did not advertise an isolated media address')
-    _, port, profile, *types = next(line.split() for line in lines if line.startswith('m=audio '))
-    if profile != 'RTP/AVP' or str(payload) not in types or not 30000 <= int(port) <= 30100:
-        raise RuntimeError(f'Unexpected media relay for payload {payload}: {response["sdp"]}')
+    media = [line.split() for line in lines if line.startswith('m=')]
+    if (len(media) != 1 or len(media[0]) < 4 or media[0][0] != 'm=audio'
+            or not media[0][1].isascii() or not media[0][1].isdecimal()):
+        raise RuntimeError('Expected a single RTPengine audio media description')
+    _, port, offered_profile, *types = media[0]
+    if offered_profile != profile or str(payload) not in types or not 30000 <= int(port) <= 30100:
+        raise RuntimeError(f'Unexpected {profile} media relay for payload {payload}')
     return LOOPBACK, int(port)
+
+
+def sdes_parameters(lines, expected_tag=None):
+    crypto = [line for line in lines if line.startswith('a=crypto:')]
+    if any(line.startswith(('a=fingerprint:', 'a=setup:')) for line in lines):
+        raise RuntimeError('Unexpected DTLS attributes in RTPengine SDES response')
+    match = SDES_CRYPTO.fullmatch(crypto[0]) if len(crypto) == 1 else None
+    if match is None:
+        raise RuntimeError(f'Expected one {SDES_SUITE} inline key with no SDES session parameters')
+    tag = int(match[1])
+    if expected_tag is not None and tag != expected_tag:
+        raise RuntimeError('RTPengine SDES answer did not accept the offered crypto tag')
+    try:
+        key = b64decode(match[2], validate=True)
+    except Base64Error:
+        raise RuntimeError('Invalid RTPengine SDES key encoding') from None
+    if len(key) != SDES_KEY_LEN:
+        raise RuntimeError('Invalid RTPengine SDES key length')
+    return tag, key
+
+
+class SrtpAuthenticationError(RuntimeError):
+    """A packet failed SRTP verification, including libSRTP replay checks."""
+
+
+class SrtpLeg:
+    def __init__(self, binding, send_key, receive_key):
+        policy = binding.Policy
+        profile = policy.SRTP_PROFILE_AES128_CM_SHA1_80
+        self.send = binding.Session(policy(key=send_key, ssrc_type=policy.SSRC_ANY_OUTBOUND, srtp_profile=profile))
+        self.receive = binding.Session(policy(key=receive_key, ssrc_type=policy.SSRC_ANY_INBOUND, srtp_profile=profile))
+        self.error = binding.Error
+
+    def protect(self, packet):
+        return self.send.protect(packet)
+
+    def unprotect(self, packet, payload_size):
+        if len(packet) != RTP.size + payload_size + SDES_TAG_LEN:
+            raise SrtpAuthenticationError('Unexpected SRTP datagram length')
+        try:
+            return self.receive.unprotect(packet)
+        except self.error:
+            raise SrtpAuthenticationError('SRTP authentication or replay check failed') from None
 
 
 def rtp_payload(packet, expected_type, expected_size):
@@ -85,19 +152,37 @@ def connect_control(control, process):
     raise RuntimeError('RTPengine failed to answer loopback ping')
 
 
-def offer_answer(control, dialogue, pcma, g729):
-    offer = command(control, {**dialogue, 'command': 'offer', 'sdp': sdp(pcma.getsockname()[1], 8, 'PCMA'),
-                              'codec': {'mask': ['PCMA'], 'transcode': ['G729']}})
-    answer = command(control, {**dialogue, 'command': 'answer', 'to-tag': 'g729',
-                               'sdp': sdp(g729.getsockname()[1], 18, 'G729')})
-    return media_relay(answer, 8), media_relay(offer, 18)
+def offer_answer(control, dialogue, pcma, g729, srtp=None):
+    secure = srtp is not None
+    profile = SDES_PROFILE if secure else 'RTP/AVP'
+    options = {'transport protocol': profile, 'DTLS': 'off', 'SDES': [f'only-{SDES_SUITE}']} if secure else {}
+    pcma_key = token_bytes(SDES_KEY_LEN) if secure else None
+    g729_key = token_bytes(SDES_KEY_LEN) if secure else None
+    offer = command(control, {**dialogue, **options, 'command': 'offer',
+                              'sdp': sdp(pcma.getsockname()[1], 8, 'PCMA', pcma_key),
+                              'codec': {'mask': ['PCMA'], 'transcode': ['G729']}}, sensitive=secure)
+    offer_lines = offer['sdp'].splitlines()
+    toward_pcma = media_relay(offer_lines, 18, profile)
+    tag, g729_receive_key = sdes_parameters(offer_lines) if secure else (1, None)
+    answer = command(control, {**dialogue, **options, 'command': 'answer', 'to-tag': 'g729',
+                               'sdp': sdp(g729.getsockname()[1], 18, 'G729', g729_key, tag)}, sensitive=secure)
+    answer_lines = answer['sdp'].splitlines()
+    toward_g729 = media_relay(answer_lines, 8, profile)
+    security = {}
+    if secure:
+        _, pcma_receive_key = sdes_parameters(answer_lines, expected_tag=1)
+        if pcma_key == pcma_receive_key or g729_key == g729_receive_key:
+            raise RuntimeError('RTPengine reflected an outbound SRTP key on the same leg')
+        security = {'pcma': SrtpLeg(srtp, pcma_key, pcma_receive_key),
+                    'g729': SrtpLeg(srtp, g729_key, g729_receive_key)}
+    return (toward_g729, toward_pcma), security
 
 
 def delete_dialogue(control, dialogue):
     command(control, {**dialogue, 'command': 'delete', 'to-tag': 'g729', 'delete delay': 0})
 
 
-def exercise(process, encoded, pcma_input, packets):
+def exercise(process, encoded, pcma_input, packets, srtp=None):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control, \
          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as pcma, \
          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as g729:
@@ -107,7 +192,7 @@ def exercise(process, encoded, pcma_input, packets):
             endpoint.settimeout(0.5)
 
         dialogue = {'call-id': 'luminor-loopback', 'from-tag': 'pcma', 'ICE': 'remove', 'flags': ['trust address']}
-        toward_g729, toward_pcma = offer_answer(control, dialogue, pcma, g729)
+        (toward_g729, toward_pcma), security = offer_answer(control, dialogue, pcma, g729, srtp)
         received = {'pcma': [], 'g729': []}
         started = time.monotonic()
         before = cpu_ticks(process.pid)
@@ -118,10 +203,16 @@ def exercise(process, encoded, pcma_input, packets):
             sequence = 10000 + index
             timestamp = 48000 + index * 160
             payload = pcma_input[160 * index:160 * (index + 1)]
-            pcma.sendto(RTP.pack(0x80, 8, sequence, timestamp, 441) + payload, toward_g729)
-            g729.sendto(RTP.pack(0x80, 18, sequence, timestamp, 442) + encoded[20 * index:20 * (index + 1)], toward_pcma)
-            received['pcma'].append(rtp_payload(pcma.recv(4096), 8, 160))
-            received['g729'].append(rtp_payload(g729.recv(4096), 18, 20))
+            pcma_packet = RTP.pack(0x80, 8, sequence, timestamp, 441) + payload
+            g729_packet = RTP.pack(0x80, 18, sequence, timestamp, 442) + encoded[20 * index:20 * (index + 1)]
+            pcma.sendto(security['pcma'].protect(pcma_packet) if security else pcma_packet, toward_g729)
+            g729.sendto(security['g729'].protect(g729_packet) if security else g729_packet, toward_pcma)
+            for name, endpoint in (('pcma', pcma), ('g729', g729)):
+                payload_type, size = MEDIA[name]
+                packet = endpoint.recv(4096)
+                if security:
+                    packet = security[name].unprotect(packet, size)
+                received[name].append(rtp_payload(packet, payload_type, size))
         after = cpu_ticks(process.pid)
         elapsed = time.monotonic() - started
 
@@ -144,23 +235,24 @@ class MediaCall:
     generation: int
     next_header: dict = field(default_factory=dict)
     next_index: int = 0
+    security: dict = field(default_factory=dict, repr=False)
 
     @property
     def name(self):
         return self.dialogue['call-id']
 
 
-def make_call(stack, control, index, generation, packets):
+def make_call(stack, control, index, generation, packets, srtp=None):
     endpoints = {name: stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) for name in MEDIA}
     for endpoint in endpoints.values():
         endpoint.bind((LOOPBACK, 0))
     dialogue = {'call-id': f'luminor-loopback-{index:02d}', 'from-tag': 'pcma',
                 'ICE': 'remove', 'flags': ['trust address']}
-    relays = offer_answer(control, dialogue, endpoints['pcma'], endpoints['g729'])
+    relays, security = offer_answer(control, dialogue, endpoints['pcma'], endpoints['g729'], srtp)
     for endpoint, relay in zip(endpoints.values(), relays, strict=True):
         endpoint.connect(relay)
         endpoint.setblocking(False)
-    return MediaCall(dialogue, endpoints, packets, index, generation)
+    return MediaCall(dialogue, endpoints, packets, index, generation, security=security)
 
 
 def send_pair(call, corpus, ordinal, traces):
@@ -172,6 +264,8 @@ def send_pair(call, corpus, ordinal, traces):
         sequence = (10000 + media_index) & 0xffff
         timestamp = (48000 + media_index * 160) & 0xffffffff
         packet = RTP.pack(0x80, payload_type, sequence, timestamp, ssrc) + payload
+        if call.security:
+            packet = call.security[name].protect(packet)
         if traces is not None:
             traces[SOURCE[name]][ordinal] = time.monotonic_ns()
         call.endpoints[name].send(packet)
@@ -187,14 +281,18 @@ class PhaseStream:
     duplicates: int = 0
     reordered: int = 0
     unexpected: int = 0
+    authentication_failures: int = 0
     highest: int = -1
 
-    def counts(self):
-        return {'received': self.unique, 'missing': len(self.hashes) - self.unique,
-                'duplicates': self.duplicates, 'reordered': self.reordered, 'unexpected': self.unexpected}
+    def counts(self, secure):
+        counts = {'received': self.unique, 'missing': len(self.hashes) - self.unique,
+                  'duplicates': self.duplicates, 'reordered': self.reordered, 'unexpected': self.unexpected}
+        if secure:
+            counts['authentication_failures'] = self.authentication_failures
+        return counts
 
 
-def receive_ready(socket_, name, stream):
+def receive_ready(socket_, name, stream, security=None):
     payload_type, size = MEDIA[name]
     while True:
         try:
@@ -203,7 +301,12 @@ def receive_ready(socket_, name, stream):
             return
         arrival = time.monotonic_ns() if stream.arrivals is not None else None
         try:
+            if security is not None:
+                packet = security.unprotect(packet, size)
             data, sequence, timestamp = rtp_payload(packet, payload_type, size)
+        except SrtpAuthenticationError:
+            stream.authentication_failures += 1
+            continue
         except (RuntimeError, struct.error):
             stream.unexpected += 1
             continue
@@ -283,18 +386,19 @@ def pace_phase(process, calls, corpus, packets, pacing, record_timestamps):
             seconds = max(0, min(wake, quiet_until or timeout) - time.monotonic_ns()) / 1_000_000_000
             for event, _ in selector.select(seconds):
                 call, name = event.data
-                receive_ready(event.fileobj, name, streams[call.name][name])
+                receive_ready(event.fileobj, name, streams[call.name][name], call.security.get(name))
     for call in calls:
         for name, stream in streams[call.name].items():
             if stream.anchor is not None:
                 sequence, timestamp = stream.anchor
                 call.next_header[name] = ((sequence + packets) & 0xffff, (timestamp + packets * 160) & 0xffffffff)
-    counts = {call: {name: stream.counts() for name, stream in lanes.items()} for call, lanes in streams.items()}
+    counts = {call.name: {name: stream.counts(bool(call.security)) for name, stream in streams[call.name].items()}
+              for call in calls}
     phase = {'wall_s': (finished - started) / 1_000_000_000, 'cpu_s': cpu_elapsed,
              'max_send_lateness_ms': send_lateness_ns / 1_000_000, 'sent_pairs': sent, 'rtp_counts': counts,
              'rtp_exact': sent == len(calls) * packets and all(
-                 row[key] == 0 for lanes in counts.values() for row in lanes.values()
-                 for key in ('missing', 'duplicates', 'reordered', 'unexpected')),
+                 value == 0 for lanes in counts.values() for row in lanes.values()
+                 for key, value in row.items() if key != 'received'),
              'packet_sha256': {call: {name: stream.hashes for name, stream in lanes.items()}
                                for call, lanes in streams.items()}}
     if record_timestamps:
@@ -311,19 +415,21 @@ def stream_timing(started, sends, arrivals, complete):
             'latency': [arrival - sent for sent, arrival in zip(sends, arrivals, strict=True)] if complete else None}
 
 
-def exercise_multicall(process, encoded, pcma_input, packets, number, pacing=DEFAULT_PACING, record_timestamps=False):
+def exercise_multicall(process, encoded, pcma_input, packets, number, pacing=DEFAULT_PACING, record_timestamps=False,
+                       srtp=None):
     corpus = {'pcma': pcma_input, 'g729': encoded}
     with ExitStack() as stack:
         control = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         connect_control(control, process)
-        calls = [make_call(stack, control, i, 0, packets) for i in range(number)]
+        calls = [make_call(stack, control, i, 0, packets, srtp) for i in range(number)]
         before = pace_phase(process, calls, corpus, packets, pacing, record_timestamps)
         original = calls[0]
         delete_dialogue(control, original.dialogue)
         # Keep the old ports bound until the replacement has bound distinct endpoints.
-        calls[0] = make_call(stack, control, original.index, 1, packets)
+        calls[0] = make_call(stack, control, original.index, 1, packets, srtp)
         for endpoint in original.endpoints.values():
             endpoint.close()
+        original.security.clear()
         after = pace_phase(process, calls, corpus, packets, pacing, record_timestamps)
         for call in calls:
             delete_dialogue(control, call.dialogue)
@@ -369,6 +475,8 @@ def main():
                         help='1 for the original pilot, or 2–16 paced calls with one delete/recreate')
     parser.add_argument('--reference-report', type=Path,
                         help='compare multicall payload hashes by phase, call, direction and ordinal')
+    parser.add_argument('--srtp', action='store_true',
+                        help=f'authenticate and encrypt both legs using SDES {SDES_SUITE}')
     parser.add_argument('--record-timestamps', action='store_true',
                         help='record per-ordinal monotonic send/receive offsets and loopback latency')
     parser.add_argument('--stagger-ms', type=int, default=20, help='multicall stagger window, 0–20 ms')
@@ -385,6 +493,16 @@ def main():
               'jitter_seed': args.jitter_seed if args.jitter_ms else DEFAULT_PACING['jitter_seed']}
     if args.calls == 1 and (args.reference_report or args.record_timestamps or pacing != DEFAULT_PACING):
         parser.error('Reference, timing, stagger and jitter options require multicall pacing')
+    srtp = None
+    if args.srtp:
+        try:
+            import pylibsrtp as srtp
+        except ImportError:
+            parser.error('Use the SRTP laboratory Docker image with python3-pylibsrtp=0.12.0-1')
+        if srtp.__version__ != SDES_LIBRARY_VERSION:
+            parser.error(f'SRTP requires pylibsrtp {SDES_LIBRARY_VERSION}')
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     reference = args.reference_report.read_bytes() if args.reference_report else None
     total = args.calls * args.packets
     encoded = args.g729_input.read_bytes()
@@ -409,14 +527,16 @@ def main():
     argv = [str(args.rtpengine), '--config-file=none', '--table=-1', '--interface=' + LOOPBACK,
             '--listen-ng=127.0.0.1:22222', '--port-min=30000', '--port-max=30100', '--foreground', '--log-stderr']
     args.output.mkdir(parents=True)
-    with (args.output / 'daemon.log').open('wb') as log:
+    with ExitStack() as stack:
+        # The daemon may log NG messages verbatim. Never retain its output in SDES mode.
+        log = subprocess.DEVNULL if srtp is not None else stack.enter_context((args.output / 'daemon.log').open('wb'))
         proc = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
             if args.calls == 1:
-                result = exercise(proc, encoded, pcma_input, args.packets)
+                result = exercise(proc, encoded, pcma_input, args.packets, srtp)
             else:
                 result = exercise_multicall(proc, encoded, pcma_input, args.packets, args.calls,
-                                            pacing, args.record_timestamps)
+                                            pacing, args.record_timestamps, srtp)
             maps = Path(f'/proc/{proc.pid}/maps').read_text().splitlines()
             paths = {Path(line.split()[-1]) for line in maps if '/libbcg729.so.' in line}
             library, = paths
@@ -426,6 +546,9 @@ def main():
                           rtpengine_sha256=sha256(args.rtpengine.read_bytes()).hexdigest(),
                           g729_input_sha256=sha256(encoded).hexdigest(),
                           pcma_input_sha256=sha256(pcma_input).hexdigest(), command=argv)
+            if srtp is not None:
+                result['srtp'] = {'profile': SDES_PROFILE, 'suite': SDES_SUITE, 'pylibsrtp': SDES_LIBRARY_VERSION,
+                                  'daemon_log': 'discarded', 'payload_hashes': 'authenticated and decrypted'}
         finally:
             proc.terminate()
             proc.wait(timeout=10)

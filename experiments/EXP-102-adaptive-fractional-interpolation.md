@@ -13,4 +13,6 @@ python tools/prepare.py
 python tools/compiler_matrix.py --family baseline --family fixed-wrap --family adaptive-interp-avx2 --variant o3 --variant lto --variant native-lto --jobs 1
 ```
 
-Compare `adaptive-interp-avx2` com `fixed-wrap` sob as mesmas flags em encode, decode e bidirecional, com corpus e afinidade comuns. Os pares estão na matriz de benchmarks. A avaliação contra o melhor baseline de cada arquitetura deve registrar a configuração desse controle. Também é preciso confirmar o gate e o desempenho em voz real. Build, execução e publicação pendentes.
+O oráculo e o trace diferencial passaram em Linux GCC, Linux Clang e Windows MinGW. A revisão independente confirmou os limites de memória, a recorrência e a aritmética do kernel. [CI do protótipo](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47592794415)
+
+Compare `adaptive-interp-avx2` com `fixed-wrap` sob as mesmas flags em encode, decode e bidirecional, com corpus e afinidade comuns. Os pares estão na matriz de benchmarks. Confirme equivalência nos corpora de voz e avalie a economia contra o melhor baseline de cada arquitetura.

@@ -4,6 +4,7 @@
 |---|---|---|---|
 | P0 | Recuperar integração e CI | Publicado em `b3ee113` | CI e revisão independente do mesmo SHA aprovados |
 | P1 | Resíduo AVX2, EXP-081 | Ablação nos dois hosts e confirmação Xeon | Prazos sob pacing |
+| P1 | Interpolação do codebook adaptativo, EXP-102 | Oráculo e traces no CI e revisão matemática aprovados | Equivalência com voz e comparação pareada contra fixed-wrap e B1 |
 | P2 | Fused/Indexed Target com pares, persistência e resíduo | Matriz C1–C8 medida, C7 e C8 confirmados no Xeon | Confirmar Ryzen e medir capacidade dos melhores braços |
 | P3 | Ocupação real de SoA | Chegadas fixas, alinhadas e escalonadas medidas | Jitter por pacote, perdas e ciclo de vida em RTP real |
 | P4 | Fixed-G1-RCM N=2/3/4/5 | N=2/3/4 reprovados no [EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md). N=5 implementado no [EXP-096](../experiments/EXP-096-fixed-g1-rcm-n5.md) | Medir N=5 em fala limpa e ruidosa, interoperabilidade e CPU |
@@ -13,7 +14,7 @@
 | P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | EXP-094 e EXP-100 medidos no Xeon | Confirmação longa, pacing e Ryzen |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. Ryzen PCMA concluiu a triagem sem capacidade confirmada. PCMU em andamento | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
 | P7 | Distribuir fases, EXP-095 | Contagem e checksum conferidos | Comparar filas e prazos com o mesmo executável nos dois braços |
-| P7 | Diagnosticar atraso da espera, EXP-103 | Instrumentação opt-in implementada | Validar o protocolo nativo e comparar as duas classes de atraso sob carga. [Protocolo](../experiments/EXP-103-wake-diagnostics.md) |
+| P7 | Diagnosticar atraso da espera, EXP-103 | Instrumentação opt-in e contagem passaram no CI | Comparar as duas classes de atraso e medir o custo da instrumentação sob carga. [Protocolo](../experiments/EXP-103-wake-diagnostics.md) |
 | P9 | RTPengine isolado | Loopback e recriação com duas e oito chamadas passaram | Medir carga sustentada e SRTP. Auditar integração do decoder em lote |
 | P10 | PGO portátil para bcg729, EXP-099 | Controle e gate GCC Linux implementados | Confirmar o CI e medir O3, LTO, PGO portátil e Native+PGO com avaliação independente do treinamento |
 | — | Prefixos Phi densos com extração por lane | Rejeitada | Retomar apenas com outra hipótese de armazenamento e artefatos reproduzíveis |

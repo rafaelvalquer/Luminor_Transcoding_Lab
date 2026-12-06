@@ -23,4 +23,6 @@
 
 - **EXP-100 experimental.** O AGC AVX2 preservou PCM, bitstream e estado no Xeon e reduziu CPU na triagem. A composição e os prazos seguem em pesquisa. [Relatório](../experiments/EXP-100-batched-postfilter-agc.md)
 
-- **EXP-103 como diagnóstico opt-in.** Separamos as fases que chegam à espera com atraso das que iniciam a espera antes do horário previsto. A validação nativa e a comparação sob carga seguem pendentes. [Protocolo](../experiments/EXP-103-wake-diagnostics.md)
+- **EXP-102 como variante experimental.** O oráculo, os traces e a revisão matemática passaram. O contraste com voz vai isolar o efeito do kernel e medir o resultado contra B1. [Protocolo](../experiments/EXP-102-adaptive-fractional-interpolation.md)
+
+- **EXP-103 como diagnóstico opt-in.** Separamos as fases que chegam à espera com atraso das que iniciam a espera antes do horário previsto. O CI e a revisão de contagem passaram. O ensaio sob carga deve medir o custo da instrumentação. [Protocolo](../experiments/EXP-103-wake-diagnostics.md)

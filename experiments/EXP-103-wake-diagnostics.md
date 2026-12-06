@@ -23,6 +23,6 @@ O retorno tardio da política começa no primeiro instante depois do horário pr
 
 ## Validação e decisão
 
-`tests/bench_metrics.py` verifica as identidades de contagem com ptime de 20 ms e de 30 ms, aquecimento, fases deslocadas por worker e telemetria ligada e desligada. O teste também confere a ausência dos novos campos na configuração padrão e a rejeição em throughput.
+`tests/bench_metrics.py` verifica as identidades de contagem com ptime de 20 ms e de 30 ms, aquecimento, fases deslocadas por worker e telemetria ligada e desligada. O teste também confere a ausência dos novos campos na configuração padrão e a rejeição em throughput. Passou em Linux GCC, Linux Clang e Windows MinGW. A revisão independente conferiu as fronteiras de classificação e os denominadores. [CI do protótipo](https://github.com/rafaelvalquer/Luminor_Transcoding_Lab/actions/runs/47592794731)
 
 O próximo ensaio P7 deve alternar as políticas nativa e híbrida com a mesma carga e repetir o contraste com as fases dos workers deslocadas. Para estimar a perturbação da instrumentação, compare também pares com o diagnóstico desligado. As medidas nativas ficam pendentes enquanto os hosts executam as campanhas em curso. O contraste avalia o mecanismo dos atrasos em fase. A capacidade sustentável continua sujeita aos critérios de perda, prazo e CPU.

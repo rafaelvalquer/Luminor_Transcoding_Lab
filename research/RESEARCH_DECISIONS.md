@@ -14,7 +14,7 @@
 - **EXP-092 encerrado para o piso baseado em h[0].** O limiar por passagem inteira previu descarte em 0,0069% das passagens elegíveis em EN e 0,3343% em PT. [Relatório](../experiments/EXP-092-whole-pass-bound.md)
 - **EXP-096 reprovado para promoção.** N=5 passou na interoperabilidade e falhou na margem de não inferioridade ViSQOL de fala limpa em inglês e português. A largura fica disponível para pesquisa. [Relatório](../experiments/EXP-096-fixed-g1-rcm-n5.md)
 - **EXP-094 experimental.** Os testes diferenciais passaram nas três plataformas. Meça o custo dos lotes parciais e do encoder combinado antes de avançar. [Protocolo](../experiments/EXP-094-partial-postfilter-synthesis.md)
-- **EXP-095 experimental.** A distribuição de fases preservou contagem e checksum. O contraste isolado usa o mesmo binário nos dois braços. [Protocolo](../experiments/EXP-095-worker-phase-offsets.md)
+- **EXP-095 experimental.** A distribuição de fases reduziu CPU nos três pares PCMA com o mesmo binário e teve resultados mistos de prazo. Um ensaio distribuído perdeu 636 pacotes. Nenhum braço avançou para a confirmação. [Resultados](../experiments/EXP-095-worker-phase-offsets.md)
 - **EXP-097 validado como primitiva.** O oráculo inclui o ganho final e o bypass por lane. O custo líquido depende da integração com síntese e dispersão. [Protocolo](../experiments/EXP-097-postfilter-agc-recurrence.md)
 
 - **EXP-093 confirma B1 por carga.** LTO portátil permanece B1 bidirecional no Xeon. Native+PGO é a referência de decode na grade com voz. A síntese de curto prazo segue para a composição e medição de prazos. [Relatório](../experiments/EXP-093-xeon-voice-pgo.md)

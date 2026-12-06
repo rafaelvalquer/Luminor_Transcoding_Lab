@@ -28,3 +28,5 @@
 - **EXP-103 como diagnóstico opt-in.** Separamos as fases que chegam à espera com atraso das que iniciam a espera antes do horário previsto. O CI e a revisão de contagem passaram. O ensaio sob carga deve medir o custo da instrumentação. [Protocolo](../experiments/EXP-103-wake-diagnostics.md)
 
 - **EXP-088 concluiu a triagem de 6.000 a 10.000 chamadas.** C4 consumiu menos CPU nos dois codecs. Prazos impediram que uma carga PCMA ou PCMU passasse para 30 minutos. O próximo teste isola a distribuição de fases. [Resultados](../experiments/EXP-088-ryzen-realtime-capacity.md)
+
+- **EXP-104 validado em loopback.** A autenticação, o conteúdo dos pacotes e a recriação passaram com RTP e SRTP para as bibliotecas A/B/C/D e o rollback. A contagem de SSRCs prontos e a capacidade sustentada seguem na fila. [Resultados](../experiments/EXP-104-rtpengine-sdes.md)

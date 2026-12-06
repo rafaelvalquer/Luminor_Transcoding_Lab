@@ -33,3 +33,5 @@ O EXP-094 economizou 1,97% frente a C7. O AGC do EXP-100 economizou 3,77% no dec
 O EXP-102 passou no oráculo da interpolação AVX2 e nos traces do codec. O EXP-103 passou na validação dos contadores que separam atraso antes da espera e retorno tardio. O EXP-101 executa a confirmação balanceada do pós-filtro no Xeon e já verificou o exportador com dados da campanha. [EXP-102](../experiments/EXP-102-adaptive-fractional-interpolation.md) · [EXP-103](../experiments/EXP-103-wake-diagnostics.md) · [EXP-101](../experiments/EXP-101-xeon-balanced-confirmation.md)
 
 No EXP-095, distribuir as fases reduziu CPU nos três pares PCMA a 6.000 chamadas no Ryzen. Os atrasos e o P99,9 melhoraram em dois pares, com perda de 636 pacotes no terceiro ensaio distribuído. As duas configurações ficaram sem capacidade sustentável nessa carga. [EXP-095](../experiments/EXP-095-worker-phase-offsets.md)
+
+O EXP-104 confirmou áudio com RTP e SRTP e recriação de sessão em contêiner isolado. Os 20 ensaios cobriram A/B/C/D e rollback com duas e oito chamadas, com hashes de payload idênticos e zero falhas de autenticação. [EXP-104](../experiments/EXP-104-rtpengine-sdes.md)

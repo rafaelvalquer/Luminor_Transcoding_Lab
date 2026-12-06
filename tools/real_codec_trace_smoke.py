@@ -6,7 +6,7 @@ import struct
 import subprocess
 import tempfile
 
-from validate_real_codec_trace import compare, frame_count, run_trace
+from validate_real_codec_trace import ENCODER_STATE_BYTES, compare, frame_count, run_trace
 
 
 CHANNELS = 13
@@ -44,17 +44,20 @@ def check_counts(stats, trace, vad):
     return active, sid, no_data
 
 
-def run(executable, arguments, directory, name, vad, *, require_avx2=False):
+def run(executable, arguments, directory, name, vad, *, require_avx2=False, capture_encoder=False):
     trace = directory / f"{name}.trace"
     states = directory / f"{name}.states"
-    stats = run_trace(executable.resolve(), "baseline", arguments, trace, states)
+    encoder = directory / f"{name}.encoder" if capture_encoder else None
+    stats = run_trace(executable.resolve(), "baseline", arguments, trace, states, encoder)
     counts = check_counts(stats, trace, vad)
     if require_avx2 and int(stats.get("decoder AVX2 batches", 0)) <= 0:
         raise ValueError(f"{name} did not exercise grouped decoder AVX2")
     state_bytes = states.stat().st_size
     if not state_bytes or state_bytes % TOTAL_FRAMES:
         raise ValueError("Missing or incomplete native decoder state records")
-    return trace, states, counts
+    if capture_encoder and encoder.stat().st_size != TOTAL_FRAMES * ENCODER_STATE_BYTES[vad]:
+        raise ValueError("Missing or incomplete native encoder state records")
+    return trace, states, counts, encoder
 
 
 def check_dangling_outputs(executable, fixture, directory):
@@ -96,15 +99,18 @@ def main():
         for mode in ("active", "vad"):
             vad = mode == "vad"
             pcm = ["--pcm16le", fixture, str(CHANNELS), mode]
-            frozen, states, reference_counts = run(args.reference, pcm, directory, f"{mode}-reference", vad)
-            adaptive, adaptive_states, _ = run(args.adaptive, pcm, directory, f"{mode}-adaptive", vad)
+            frozen, states, reference_counts, encoder = run(args.reference, pcm, directory, f"{mode}-reference", vad,
+                                                            capture_encoder=True)
+            adaptive, adaptive_states, _, adaptive_encoder = run(args.adaptive, pcm, directory, f"{mode}-adaptive", vad,
+                                                                  capture_encoder=True)
             compare(frozen, adaptive, f"{mode} interpolation PCM and bitstream")
             compare(states, adaptive_states, f"{mode} interpolation decoder state")
+            compare(encoder, adaptive_encoder, f"{mode} interpolation encoder state")
 
             replay_args = ["--g729-trace", frozen, str(CHANNELS)]
             # The active trace guarantees enough speech frames for a decoder batch.
-            replay, replay_states, counts = run(args.batched_decoder, replay_args, directory, f"{mode}-replay", vad,
-                                               require_avx2=capabilities == "avx2" and not vad)
+            replay, replay_states, counts, _ = run(args.batched_decoder, replay_args, directory, f"{mode}-replay", vad,
+                                                  require_avx2=capabilities == "avx2" and not vad)
             if counts != reference_counts:
                 raise ValueError(f"{mode} frozen replay changed payload counts")
             compare(frozen, replay, f"{mode} frozen replay PCM and bitstream")

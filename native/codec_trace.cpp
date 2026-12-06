@@ -227,6 +227,55 @@ void write_fields(std::ofstream& out, const Fields&... fields) {
     (out.write(reinterpret_cast<const char*>(&fields), sizeof(fields)), ...);
 }
 
+template<class Word>
+void write_values(std::ofstream& out, const Word* begin, std::size_t count) {
+    out.write(reinterpret_cast<const char*>(begin), count * sizeof(Word));
+}
+
+void write_encoder_state(std::ofstream& out, const bcg729EncoderChannelContextStruct& state) {
+    const auto signal_offset = [&](const word16_t* pointer) -> int16_t {
+        if (!pointer) return -1;
+        for (int16_t i = 0; i < L_LP_ANALYSIS_WINDOW; ++i)
+            if (pointer == &state.signalBuffer[i]) return i;
+        throw std::runtime_error("Encoder signal pointer is outside its channel buffer");
+    };
+    const uint8_t has_vad = state.VADChannelContext != nullptr;
+    const uint8_t has_dtx = state.DTXChannelContext != nullptr;
+    write_values(out, state.signalBuffer, L_LP_ANALYSIS_WINDOW - L_FRAME);
+    write_fields(out, signal_offset(state.signalLastInputFrame), signal_offset(state.signalCurrentFrame),
+                 state.previousLSPCoefficients, state.previousqLSPCoefficients);
+    write_values(out, state.weightedInputSignal, MAXIMUM_INT_PITCH_DELAY);
+    write_values(out, state.excitationVector, L_PAST_EXCITATION);
+    write_values(out, state.targetSignal, NB_LSP_COEFF);
+    write_fields(out, state.lastQuantizedAdaptativeCodebookGain, state.inputX0, state.inputX1,
+                 state.outputY2, state.outputY1, state.previousqLSF, state.previousGainPredictionError,
+                 has_vad, has_dtx);
+    if (has_vad) {
+        const auto& vad = *state.VADChannelContext;
+        const bcg729VADChannelContextStruct zero{};
+        const auto& init = vad.frameCount <= Ni ? vad : zero;
+        write_fields(out, init.initEfSum, init.initZCSum, init.initLSFSum, init.nbValidInitFrame,
+                     vad.meanZC, vad.meanEf, vad.meanEl, vad.meanLSF, vad.frameCount, vad.updateCount);
+        const auto next = vad.frameCount % N0;
+        write_values(out, vad.EfBuffer, next);
+        write_values(out, vad.EfBuffer + next + 1, N0 - next - 1);
+        write_fields(out, vad.SVDm1, vad.SVDm2, vad.Count_inert, vad.secondStageVADSmoothingFlag,
+                     vad.smoothingCounter, vad.previousFrameEf, vad.noiseContinuityCounter);
+    }
+    if (has_dtx) {
+        const auto& dtx = *state.DTXChannelContext;
+        const bcg729DTXChannelContextStruct zero{};
+        const auto& sid = dtx.previousVADflag == 1 ? zero : dtx;
+        // The next frame replaces the oldest autocorrelation row and corresponding scale.
+        write_values(out, dtx.autocorrelationCoefficients, 6);
+        write_values(out, dtx.autocorrelationCoefficientsScale, 6);
+        write_fields(out, dtx.previousVADflag, sid.previousResidualEnergy, sid.previousResidualEnergyScale,
+                     sid.previousDecodedLogEnergy, sid.count_fr, sid.SIDLPCoefficientAutocorrelation,
+                     sid.currentSIDGain, sid.smoothedSIDGain, dtx.pseudoRandomSeed, sid.qLSPCoefficients,
+                     dtx.reflectionCoefficients, dtx.decodedLogEnergy);
+    }
+}
+
 void write_decoder_state(std::ofstream& out, const bcg729DecoderChannelContextStruct& state) {
     const auto& cng = *state.CNGChannelContext;
     // Serialize values and buffer-relative offsets, without addresses or struct padding.
@@ -245,7 +294,7 @@ void write_decoder_state(std::ofstream& out, const bcg729DecoderChannelContextSt
 }
 
 void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int count, bool vad, uint32_t seed,
-                  const TraceCorpus* corpus = nullptr) {
+                  const TraceCorpus* corpus = nullptr, std::ofstream* encoder_states = nullptr) {
     const bool decode_only = corpus && !corpus->frozen.empty();
     const std::size_t frames = !corpus ? 128 : (decode_only ? corpus->frozen.size() / count : corpus->voice.size());
     CorpusCoverage coverage;
@@ -376,6 +425,7 @@ void run_sequence(std::ofstream& out, std::ofstream* states, Backend engine, int
 #endif
             write_frame(out, channels[i], lengths[i], decoded[i]);
             if (states) write_decoder_state(*states, *channels[i].decoder);
+            if (encoder_states) write_encoder_state(*encoder_states, *channels[i].encoder);
         }
     }
     if (corpus) {
@@ -512,11 +562,12 @@ int main(int argc, char** argv) {
         const bool decode_only = mode == "--g729-trace";
         const bool real = voice || decode_only;
         const int first = voice ? 5 : (decode_only ? 4 : (lifecycle ? 2 : 1));
-        const bool has_states = argc == first + 3;
+        const bool has_encoder_states = voice && argc == first + 4;
+        const bool has_states = argc == first + 3 || has_encoder_states;
         if ((!has_states && argc != first + 2) || ((lifecycle || real) && !has_states))
             throw std::runtime_error("Usage: codec-trace BACKEND OUTPUT [DECODER_STATES]\n"
                                      "       codec-trace --lifecycle baseline OUTPUT DECODER_STATES\n"
-                                     "       codec-trace --pcm16le INPUT CHANNELS active|vad BACKEND OUTPUT DECODER_STATES\n"
+                                     "       codec-trace --pcm16le INPUT CHANNELS active|vad BACKEND OUTPUT DECODER_STATES [ENCODER_STATES]\n"
                                      "       codec-trace --g729-trace INPUT CHANNELS BACKEND OUTPUT DECODER_STATES");
         const std::string name = argv[first];
         if (lifecycle && name != "baseline") throw std::runtime_error("Lifecycle trace requires the baseline mode");
@@ -541,6 +592,10 @@ int main(int argc, char** argv) {
             if (paths_alias(argv[2], argv[first + 1]) || paths_alias(argv[2], argv[first + 2])
                     || paths_alias(argv[first + 1], argv[first + 2]))
                 throw std::runtime_error("Input, trace and state paths must be distinct");
+            if (has_encoder_states && (paths_alias(argv[2], argv[first + 3])
+                    || paths_alias(argv[first + 1], argv[first + 3])
+                    || paths_alias(argv[first + 2], argv[first + 3])))
+                throw std::runtime_error("Encoder state path must differ from input, trace and decoder state paths");
             corpus = read_corpus(argv[2], decode_only, channels);
         }
 
@@ -554,6 +609,13 @@ int main(int argc, char** argv) {
             states.exceptions(std::ios::badbit | std::ios::failbit);
             states.open(argv[first + 2], std::ios::binary | std::ios::trunc);
         }
+        std::ofstream encoder_states;
+        if (has_encoder_states) {
+            if (paths_alias(argv[first + 1], argv[first + 3]) || paths_alias(argv[first + 2], argv[first + 3]))
+                throw std::runtime_error("Encoder state path must differ from input, trace and decoder state paths");
+            encoder_states.exceptions(std::ios::badbit | std::ios::failbit);
+            encoder_states.open(argv[first + 3], std::ios::binary | std::ios::trunc);
+        }
         luminor_set_flags(engine.search_flags);
         if (lifecycle) {
             LifecycleCoverage coverage;
@@ -565,7 +627,8 @@ int main(int argc, char** argv) {
                       << "lifecycle cached history hits: " << coverage.cache_hits << '\n'
                       << "lifecycle cached history misses: " << coverage.cache_misses << '\n';
         } else if (real) {
-            run_sequence(out, &states, engine, channels, vad, 2317U, &corpus);
+            run_sequence(out, &states, engine, channels, vad, 2317U, &corpus,
+                         has_encoder_states ? &encoder_states : nullptr);
         } else {
             for (uint32_t seed : {2317U, 123509U}) {
                 for (bool vad : {false, true}) {
@@ -576,6 +639,7 @@ int main(int argc, char** argv) {
         }
         out.close();
         if (has_states) states.close();
+        if (has_encoder_states) encoder_states.close();
 #ifdef LAB_DECODER_BATCH
         std::cout << "full decoder batches: " << full_decoder_batches << '\n';
         std::cout << "decoder AVX2 batches: " << avx2_decoder_batches << '\n';

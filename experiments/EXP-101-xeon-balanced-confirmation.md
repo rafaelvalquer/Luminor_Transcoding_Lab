@@ -15,3 +15,21 @@ python tools/archive_research_evidence.py DIRETORIO_DO_RUN \
   --case pulse-pairs-fused-decoder-short-term-partial-residual-lto \
   --expected-rounds 12 --output exp-101-xeon.zip
 ```
+
+## Confirmação com 12 rodadas
+
+Foram concluídos 36 ensaios bidirecionais no Xeon Platinum 8259CL. Os executáveis LTO portátil do EXP-094 foram preservados, com fonte `708107c` e controlador `1103a87`. As retomadas repetiram integralmente as rodadas 7 e 12. As três versões compartilharam o mesmo fingerprint do corpus nos 36 ensaios. Cada braço ocupou quatro vezes cada posição, e cada par direcionado de vizinhos ocorreu quatro vezes.
+
+| Braço | CPU por quadro, mediana | Quadros/s, mediana |
+|---|---:|---:|
+| B1 bcg729 LTO portátil | 12,322 µs | 81.138 |
+| C7 Fused com síntese em pares e resíduo | 11,466 µs | 87.201 |
+| Fused com síntese de curto prazo em lotes parciais | 11,256 µs | 88.828 |
+
+| Contraste | Economia pareada de CPU, mediana | Intervalo bootstrap exploratório de 95% |
+|---|---:|---:|
+| C7 frente a B1 | 6,95% | 6,56%–7,27% |
+| Curto prazo parcial frente a B1 | 8,67% | 8,30%–9,17% |
+| Curto prazo parcial frente a C7 | 1,92% | 1,61%–2,23% |
+
+A estimativa por posição do controle, com quatro rodadas por posição, variou de 8,43% a 8,78% frente a B1 e de 1,75% a 2,02% frente a C7. A amplitude por posição frente a B1 foi menor que a observada no EXP-094. O steal na CPU 0 variou de 0,25% a 1,47% e os cgroups observados registraram zero períodos de throttling. O throughput processou quantidades diferentes de quadros por braço. A equivalência de PCM, bitstream e estado se apoia no gate diferencial do EXP-094. O candidato confirma economia bidirecional nesse protocolo e segue em avaliação sob pacing. [Métricas, hashes e ordem dos 36 ensaios](evidence/exp-101-xeon.zip)

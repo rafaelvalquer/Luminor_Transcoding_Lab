@@ -11,7 +11,7 @@
 | P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused. EXP-092 encontrou baixa incidência em voz real | Retomar com um piso de energia mais seletivo e evidência de cobertura |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
 | P6 | Síntese de curto prazo em lote, EXP-091 | Gate O3/Native+LTO e voz passaram. Triagem contra EXP-081 positiva | No Xeon, 4,82% contra B1 no bidirecional. Composição com encoder, Ryzen B1 direto e pacing |
-| P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | EXP-094 e EXP-100 medidos no Xeon | Confirmação longa, pacing e Ryzen |
+| P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | Curto prazo parcial confirmado no Xeon no EXP-101. AGC medido no EXP-100 | Pacing e contraste direto no Ryzen |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. A triagem Ryzen PCMA e PCMU falhou entre 6.000 e 10.000 chamadas | Investigar fases no EXP-095, buscar o primeiro ponto sem perdas ou atrasos e confirmar por 30 minutos |
 | P7 | Distribuir fases, EXP-095 | Três pares PCMA com CPU menor e prazos inconclusivos | Diagnosticar a origem dos atrasos no EXP-103 e repetir sob carga menor |
 | P7 | Diagnosticar atraso da espera, EXP-103 | Instrumentação opt-in e contagem passaram no CI | Comparar as duas classes de atraso e medir o custo da instrumentação sob carga. [Protocolo](../experiments/EXP-103-wake-diagnostics.md) |

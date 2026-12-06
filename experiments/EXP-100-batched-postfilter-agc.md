@@ -15,8 +15,6 @@ python tools/prepare.py
 python tools/compiler_matrix.py --family baseline --family postfilter-residual-avx2-short-term-partial --family postfilter-residual-avx2-short-term-partial-agc --variant o3 --variant lto --variant native-lto --jobs 1
 ```
 
-Verificação estática do protótipo concluída. Compilação, execução do gate e contraste cronometrado pendentes.
-
 ## Triagem Xeon com LTO portátil
 
 No snapshot `cbe4eb5`, as três builds reproduziram 21.504 quadros e 41.438.208 bytes de estado. O AGC AVX2 executou 5.546 subquadros no trace, incluindo 2.296 em lotes parciais, com cobertura igual à síntese de curto prazo. A comparação usou 200 chamadas PCMA, ptime de 20 ms, um worker fixo e dez pares alternados de 5 s após 2 s de aquecimento. Os braços usaram a mesma voz inglesa e o mesmo G.729 congelado.

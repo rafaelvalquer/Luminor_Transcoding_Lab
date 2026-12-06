@@ -22,3 +22,5 @@
 - **EXP-099 separa PGO e ISA.** O PGO portátil liderou o decode entre os quatro controles testados. O efeito bidirecional frente a LTO portátil ficou inconclusivo. [Relatório](../experiments/EXP-099-portable-pgo.md)
 
 - **EXP-100 experimental.** O AGC AVX2 preservou PCM, bitstream e estado no Xeon e reduziu CPU na triagem. A composição e os prazos seguem em pesquisa. [Relatório](../experiments/EXP-100-batched-postfilter-agc.md)
+
+- **EXP-103 como diagnóstico opt-in.** Separamos as fases que chegam à espera com atraso das que iniciam a espera antes do horário previsto. A validação nativa e a comparação sob carga seguem pendentes. [Protocolo](../experiments/EXP-103-wake-diagnostics.md)

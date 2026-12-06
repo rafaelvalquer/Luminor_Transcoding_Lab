@@ -13,6 +13,7 @@
 | P6 | Composição parcial EXP-094 e recorrência AGC EXP-097 | EXP-094 e EXP-100 medidos no Xeon | Confirmação longa, pacing e Ryzen |
 | P7–P8 | Capacidade Ryzen e escalonamento Xeon | Xeon com voz falhou entre 20 e 80 chamadas apesar de CPU abaixo de 25%. Ryzen PCMA concluiu a triagem sem capacidade confirmada. PCMU em andamento | Repetições sem perdas ou atrasos e confirmação de 30 minutos |
 | P7 | Distribuir fases, EXP-095 | Contagem e checksum conferidos | Comparar filas e prazos com o mesmo executável nos dois braços |
+| P7 | Diagnosticar atraso da espera, EXP-103 | Instrumentação opt-in implementada | Validar o protocolo nativo e comparar as duas classes de atraso sob carga. [Protocolo](../experiments/EXP-103-wake-diagnostics.md) |
 | P9 | RTPengine isolado | Loopback e recriação com duas e oito chamadas passaram | Medir carga sustentada e SRTP. Auditar integração do decoder em lote |
 | P10 | PGO portátil para bcg729, EXP-099 | Controle e gate GCC Linux implementados | Confirmar o CI e medir O3, LTO, PGO portátil e Native+PGO com avaliação independente do treinamento |
 | — | Prefixos Phi densos com extração por lane | Rejeitada | Retomar apenas com outra hipótese de armazenamento e artefatos reproduzíveis |

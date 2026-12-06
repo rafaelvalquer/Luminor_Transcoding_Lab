@@ -59,25 +59,53 @@ def check_paced_checksum(baseline, candidate):
     print('PASS paced checksum across single-channel and paired traversal')
 
 
+def check_wake_accounting(result, scheduled_by_worker):
+    workers = [worker['wake_diagnostics'] for worker in result['workers']]
+    total = result['wake_diagnostics']
+    assert [worker['scheduled_phases'] for worker in workers] == scheduled_by_worker, result
+    for record in [total, *workers]:
+        before, after = record['already_due'], record['started_before_due']
+        assert record['scheduled_phases'] == record['visited_phases'] + record['unvisited_phases'], record
+        assert record['visited_phases'] == before['phases'] + after['phases'], record
+        assert after['phases'] == after['returned_late_phases'] + after['returned_on_time_phases'], record
+        assert record['unvisited_phases'] >= 0, record
+        for group in (before, after):
+            if group['phases']:
+                assert 0 <= group['p50_ms'] <= group['p99_ms'] <= group['p999_ms'] <= group['max_ms'], group
+            else:
+                assert all(group[key] is None for key in ('p50_ms', 'p99_ms', 'p999_ms', 'max_ms')), group
+            assert 0 <= group['overflow'] <= group['phases'], group
+    for key in ('scheduled_phases', 'visited_phases', 'unvisited_phases'):
+        assert total[key] == sum(worker[key] for worker in workers), result
+    assert total['already_due']['phases'] == sum(worker['already_due']['phases'] for worker in workers), result
+    for key in ('phases', 'returned_late_phases', 'returned_on_time_phases'):
+        assert total['started_before_due'][key] == sum(worker['started_before_due'][key] for worker in workers), result
+
+
 def check_worker_phases(binary):
     options = dict(calls=82, workers=4, direction='both', mode='realtime', ptime=30,
                    traffic='staggered', audio='synthetic', checksum=1, warmup=1)
     synchronous = run(binary, **options)
-    distributed = run(binary, spread_worker_phases=1, **options)
+    distributed = run(binary, spread_worker_phases=1, diagnose_wake=1, **options)
     # From 1,000 to 2,000 ms these channel phases admit 33 or 34 packets.
-    expected = sum(2 * (math.ceil((2000 - phase) / 30) - math.ceil((1000 - phase) / 30))
-                   for count in (21, 21, 20, 20) for phase in range(count))
+    scheduled = [sum(math.ceil((2000 - phase) / 30) - math.ceil((1000 - phase) / 30)
+                     for phase in range(count)) for count in (21, 21, 20, 20)]
+    expected = 2 * sum(scheduled)
     assert synchronous['expected_packets'] == distributed['expected_packets'] == expected
     assert synchronous['packets'] == distributed['packets'] == expected
     assert synchronous['checksum'] == distributed['checksum']
     assert [worker['worker_phase_offset_us'] for worker in synchronous['workers']] == [0] * 4
     assert [worker['worker_phase_offset_us'] for worker in distributed['workers']] == [0, 250, 500, 750]
+    assert 'wake_diagnostics' not in synchronous, synchronous
+    assert all('wake_diagnostics' not in worker for worker in synchronous['workers']), synchronous
+    assert distributed['wake_p99_ms'] is None, distributed
+    check_wake_accounting(distributed, scheduled)
     print('PASS staggered worker phases preserve packet counts and checksum')
 
 
 def main(binary):
     for ptime in (10, 20, 30, 40):
-        scheduler = run(binary, pipeline='scheduler', ptime=ptime, telemetry=1)
+        scheduler = run(binary, pipeline='scheduler', ptime=ptime, telemetry=1, diagnose_wake=int(ptime == 20))
         expected = 4 * math.ceil(1000 / ptime)
         assert scheduler['expected_packets'] == expected, scheduler
         assert scheduler['packets'] + scheduler['missing'] == expected, scheduler
@@ -86,6 +114,8 @@ def main(binary):
         assert scheduler['drain_packets'] <= scheduler['packets'], scheduler
         assert scheduler['encodes'] == scheduler['decodes'] == scheduler['fps'] == 0, scheduler
         assert scheduler['timer'] == 'native' and 0 <= scheduler['timer_fallbacks'] <= expected, scheduler
+        if ptime == 20:
+            check_wake_accounting(scheduler, [50])
     for timer in ('adaptive', 'busy'):
         result = run(binary, pipeline='scheduler', timer=timer, scheduler_work=200, telemetry=1)
         assert result['timer'] == timer and result['wake_p99_ms'] is not None, result
@@ -109,6 +139,10 @@ def main(binary):
         assert math.isclose(result['fps'], frames / elapsed, rel_tol=1e-9), result
         assert math.isclose(result['cpu_us_per_frame'], 1e6 * result['cpu_seconds'] / frames, rel_tol=1e-9), result
         assert result['p99_ms'] is None and result['checksum'] is None, result
+        assert 'wake_diagnostics' not in result, result
+    rejected = subprocess.run([str(binary), '--mode', 'throughput', '--diagnose-wake', '1'],
+                              capture_output=True, text=True, timeout=5)
+    assert rejected.returncode and 'Wake diagnostics require realtime mode' in rejected.stderr, rejected
     print('PASS native timing, packet/frame accounting, and codec controls')
 
 

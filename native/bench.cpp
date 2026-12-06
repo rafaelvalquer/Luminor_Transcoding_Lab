@@ -106,6 +106,7 @@ struct Config {
              audio="synthetic",wav,decode_input,export_decode_input,direction="both",affinity="none",cpus,
              pipeline="full",timer="native";
  bool telemetry=true,checksum=true,private_corpus=false,wav_spread=false,spread_worker_phases=false;
+ bool diagnose_wake=false;
 };
 static PCM synthetic(int stream,int f,int seed){PCM p{};std::mt19937 gen((uint32_t)seed*16777619u+(uint32_t)stream*7919u+f);for(int i=0;i<80;i++){double t=(f*80+i)/8000.0;double envelope=0.15+0.75*std::pow(std::sin(t*2.1+stream),2);double hz=110+stream*13+24*std::sin(t*2.3);double v=0;for(int h=1;h<=5;h++)v+=std::sin(6.283185307179586*hz*h*t+stream*.3*h)/h;p[i]=(int16_t)std::clamp(v*envelope*8500+((int)(gen()%801)-400),-32768.0,32767.0);}return p;}
 static uint32_t le(const unsigned char*p,int n){uint32_t v=0;for(int i=0;i<n;i++)v|=(uint32_t)p[i]<<(8*i);return v;}
@@ -314,6 +315,65 @@ static size_t hist_bin(double ms){
 static double bin_ms(size_t i){if(i<1000)return i*.1;if(i<1900)return 100.0+i-1000;if(i<=7800)return 1000.0+(i-1900)*10;return 60000;}
 static double quantile(const Hist&h,uint64_t total,double q){if(!total)return 0;uint64_t n=0;for(size_t i=0;i<h.size();i++){n+=h[i];if(n>=std::ceil(total*q))return bin_ms(i);}return 0;}
 static double ms_between(Clock::time_point a,Clock::time_point b){return duration<double,std::milli>(b-a).count();}
+struct WakeDelay {
+ uint64_t phases=0;
+ double max_ms=0;
+ Hist histogram{};
+
+ void observe(double ms){
+  ++phases;
+  max_ms=std::max(max_ms,ms);
+  ++histogram[hist_bin(ms)];
+ }
+ void merge(const WakeDelay& other){
+  phases+=other.phases;
+  max_ms=std::max(max_ms,other.max_ms);
+  for(size_t i=0;i<histogram.size();++i)histogram[i]+=other.histogram[i];
+ }
+};
+
+struct WakeDiagnostics {
+ uint64_t scheduled_phases=0,returned_late_phases=0;
+ WakeDelay already_due,started_before_due;
+
+ void observe(Clock::time_point due,Clock::time_point before_wait,Clock::time_point after_wait){
+  if(before_wait>=due){
+   already_due.observe(ms_between(due,before_wait));
+  }else{
+   returned_late_phases+=after_wait>due;
+   started_before_due.observe(std::max(0.0,ms_between(due,after_wait)));
+  }
+ }
+ uint64_t visited_phases() const {return already_due.phases+started_before_due.phases;}
+ void merge(const WakeDiagnostics& other){
+  scheduled_phases+=other.scheduled_phases;
+  returned_late_phases+=other.returned_late_phases;
+  already_due.merge(other.already_due);
+  started_before_due.merge(other.started_before_due);
+ }
+};
+
+static void write_wake_delay_fields(const WakeDelay& group){
+ const auto percentile=[&](double fraction){
+  return group.phases?std::to_string(quantile(group.histogram,group.phases,fraction)):std::string("null");
+ };
+ std::cout<<"\"phases\":"<<group.phases<<",\"p50_ms\":"<<percentile(.5)
+          <<",\"p99_ms\":"<<percentile(.99)<<",\"p999_ms\":"<<percentile(.999)
+          <<",\"max_ms\":"<<(group.phases?std::to_string(group.max_ms):"null")
+          <<",\"overflow\":"<<group.histogram.back();
+}
+
+static void write_wake_diagnostics(const WakeDiagnostics& data){
+ const auto visited=data.visited_phases();
+ std::cout<<"{\"scheduled_phases\":"<<data.scheduled_phases<<",\"visited_phases\":"<<visited
+          <<",\"unvisited_phases\":"<<data.scheduled_phases-visited<<",\"already_due\":{";
+ write_wake_delay_fields(data.already_due);
+ std::cout<<"},\"started_before_due\":{\"returned_late_phases\":"<<data.returned_late_phases
+          <<",\"returned_on_time_phases\":"<<data.started_before_due.phases-data.returned_late_phases<<",";
+ write_wake_delay_fields(data.started_before_due);
+ std::cout<<"}}";
+}
+
 struct Stats {
  uint64_t enc=0,dec=0,packets=0,late=0,expected=0,batches=0,lanes=0,hash=0,wakes=0,
           drain_packets=0,timer_fallbacks=0;
@@ -323,6 +383,7 @@ struct Stats {
  std::string selected_cpu;
  Clock::time_point first_group{},last_completion{};
  Hist hist{},queue_hist{},service_hist{},wake_hist{};
+ std::unique_ptr<WakeDiagnostics> wake_diagnostics;
  std::array<uint64_t,17> batch_hist{};
 #ifdef LAB_DECODER_BATCH
  std::array<uint64_t,LUM_DECODE_BATCH_WIDTH+1> decoder_batch_hist{},decoder_planned_batch_hist{};
@@ -399,6 +460,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
  }
  const Corpus private_copy=c.private_corpus?shared_corpus:Corpus{};
  const auto& d=c.private_corpus?private_copy:shared_corpus;
+ if(c.diagnose_wake)st.wake_diagnostics=std::make_unique<WakeDiagnostics>();
  if(c.pipeline=="codec"||c.pipeline=="g711"){
   luminor_set_flags(engine_flags(c.backend));
   ready++;while(!go.load())std::this_thread::yield();
@@ -484,8 +546,18 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
     lum_profile_enable(scheduled_measure);
 #endif
     if(scheduled_measure&&!counting){wait_until(measured);begin_measure();}
+    const bool diagnose=scheduled_measure&&c.diagnose_wake;
+    const auto before_wait=diagnose?Clock::now():Clock::time_point{};
     {LUM_SCOPE(P_SCHED_WAIT);wait(due,scheduled_measure);}
-    if(scheduled_measure&&c.telemetry){double wake=std::max(0.0,ms_between(due,Clock::now()));st.wake_hist[hist_bin(wake)]++;st.wakes++;}
+    if(scheduled_measure&&(c.telemetry||diagnose)){
+     const auto after_wait=Clock::now();
+     if(c.telemetry){
+      const double wake=std::max(0.0,ms_between(due,after_wait));
+      st.wake_hist[hist_bin(wake)]++;
+      st.wakes++;
+     }
+     if(diagnose)st.wake_diagnostics->observe(due,before_wait,after_wait);
+    }
    }
    for(size_t off=0;off<bucket.size();off+=bs){
     auto group_start=Clock::now();if(group_start>=(rt?drain:end)){finished=true;break;}
@@ -620,6 +692,7 @@ static void worker(int id,const Config&c,const Corpus&shared_corpus,const std::v
   const auto channels=buckets[ph].size();
   const auto packets=due_before((c.warmup+c.seconds)*1000,ph,c.ptime)-due_before(c.warmup*1000,ph,c.ptime);
   st.expected+=channels*packets*(forward+reverse);
+  if(st.wake_diagnostics&&channels)st.wake_diagnostics->scheduled_phases+=packets;
 #ifdef LAB_DECODER_BATCH
   if(reverse&&!scheduler){
    // Each codec frame in a scheduled packet uses the same per-phase groups.
@@ -669,6 +742,7 @@ static Config parse(int argc,char**argv){
   else if(k=="--sync-start-ns")c.sync_start_ns=stoll(v);
   else if(k=="--private-corpus")c.private_corpus=flag();
   else if(k=="--telemetry")c.telemetry=flag();
+  else if(k=="--diagnose-wake")c.diagnose_wake=flag();
   else if(k=="--checksum")c.checksum=flag();
   else throw std::runtime_error("Unknown argument: "+k);
  }
@@ -698,11 +772,14 @@ static Config parse(int argc,char**argv){
   throw std::runtime_error("Choose either import or export of frozen decode input");
  if(c.spread_worker_phases&&(c.mode!="realtime"||c.traffic!="staggered"))
   throw std::runtime_error("Worker phases require staggered realtime traffic");
+ if(c.diagnose_wake&&c.mode!="realtime")
+  throw std::runtime_error("Wake diagnostics require realtime mode");
  return c;
 }
 
 static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::time_point measured,uint64_t fingerprint){
  Stats s;
+ if(c.diagnose_wake)s.wake_diagnostics=std::make_unique<WakeDiagnostics>();
  for(const auto& x:stats){
   s.enc+=x.enc;s.dec+=x.dec;s.packets+=x.packets;s.late+=x.late;s.expected+=x.expected;
   s.batches+=x.batches;s.lanes+=x.lanes;s.cpu+=x.cpu;s.hash^=x.hash;
@@ -717,6 +794,12 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
 #endif
   s.drain_packets+=x.drain_packets;s.max_ms=std::max(s.max_ms,x.max_ms);s.wakes+=x.wakes;
   s.timer_fallbacks+=x.timer_fallbacks;
+  if(x.wake_diagnostics){
+   const auto& data=*x.wake_diagnostics;
+   if(data.visited_phases()>data.scheduled_phases||(c.telemetry&&data.visited_phases()!=x.wakes))
+    throw std::runtime_error("Wake diagnostic phase accounting is inconsistent");
+   s.wake_diagnostics->merge(data);
+  }
   s.last_completion=std::max(s.last_completion,x.last_completion);
   for(size_t i=0;i<s.hist.size();i++){
    s.hist[i]+=x.hist[i];s.queue_hist[i]+=x.queue_hist[i];
@@ -804,6 +887,10 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
  else std::cout<<"null";
  std::cout<<",\"corpus_fnv1a64\":";
  if(scheduler)std::cout<<"null";else std::cout<<"\"" <<std::hex<<fingerprint<<std::dec<<"\"";
+ if(s.wake_diagnostics){
+  std::cout<<",\"wake_diagnostics\":";
+  write_wake_diagnostics(*s.wake_diagnostics);
+ }
  std::cout<<",\"workers\":[";
  for(size_t i=0;i<stats.size();i++){
   if(i)std::cout<<",";
@@ -815,6 +902,10 @@ static void write_result(const Config& c,const std::vector<Stats>& stats,Clock::
    <<",\"worker_phase_offset_us\":"<<x.worker_phase_offset_us
    <<",\"cpu_id\":";
   if(x.pinned)std::cout<<"\""<<x.selected_cpu<<"\"";else std::cout<<"null";
+  if(x.wake_diagnostics){
+   std::cout<<",\"wake_diagnostics\":";
+   write_wake_diagnostics(*x.wake_diagnostics);
+  }
   std::cout<<"}";
  }
  std::cout<<"],\"batch_hist\":[";

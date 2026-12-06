@@ -7,7 +7,7 @@
 | P1 | Interpolação do codebook adaptativo, EXP-102 | Oráculo e traces no CI e revisão matemática aprovados | Equivalência com voz e comparação pareada contra fixed-wrap e B1 |
 | P2 | Fused/Indexed Target com pares, persistência e resíduo | Matriz C1–C8 medida, C7 e C8 confirmados no Xeon | Confirmar Ryzen e medir capacidade dos melhores braços |
 | P3 | Ocupação real de SoA | Chegadas fixas, alinhadas e escalonadas medidas | Jitter por pacote, perdas e ciclo de vida em RTP real |
-| P4 | Fixed-G1-RCM N=2/3/4/5 | N=2/3/4 reprovados no [EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md). N=5 implementado no [EXP-096](../experiments/EXP-096-fixed-g1-rcm-n5.md) | Medir N=5 em fala limpa e ruidosa, interoperabilidade e CPU |
+| P4 | Fixed-G1-RCM N=2/3/4/5 | As quatro larguras passaram na interoperabilidade e reprovaram na margem ViSQOL em fala limpa. [EXP-084](../experiments/EXP-084-fixed-g1-rcm-width.md) · [EXP-096](../experiments/EXP-096-fixed-g1-rcm-n5.md) | Medir CPU e fallback. A hipótese adaptativa requer partições por locutor e corpus ampliado |
 | P5 | Amortizar poda exata | EXP-073 e EXP-082 ficaram atrás de Fused. EXP-092 encontrou baixa incidência em voz real | Retomar com um piso de energia mais seletivo e evidência de cobertura |
 | P6 | Pós-filtro completo | Oito fases medidas em EN, PT e ruído | Testar síntese de curto prazo em lote contra o pipeline inteiro |
 | P6 | Síntese de curto prazo em lote, EXP-091 | Gate O3/Native+LTO e voz passaram. Triagem contra EXP-081 positiva | No Xeon, 4,82% contra B1 no bidirecional. Composição com encoder, Ryzen B1 direto e pacing |

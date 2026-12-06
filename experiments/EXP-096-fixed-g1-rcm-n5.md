@@ -14,4 +14,17 @@ Uma opção é usar a menor margem relativa entre o quarto e o quinto singleton 
 
 Divida por locutor, com partições separadas em cada idioma e o mesmo agrupamento nas condições limpa e ruidosa. Congele os candidatos a limiar, a semente, a alocação e a referência antes de avaliar. Escolha na partição de desenvolvimento o limiar de menor custo entre os que atingirem a margem de qualidade e a interoperabilidade. Congele o limiar e avalie uma vez no conjunto de teste, com pelo menos dez locutores em cada idioma na partição de teste. O corpus do EXP-084 precisa ser ampliado para essa divisão. A política segue sem implementação.
 
-**Estado.** Família e gate adicionados. A triagem de desempenho, a interoperabilidade e a avaliação perceptual seguem pendentes.
+## Voz e interoperabilidade
+
+O Ryzen executou as duas famílias Native+LTO com MinGW GCC 16.2 a partir de `714cd30`. A matriz classificou N=5 como aproximação e preservou o controle upstream. Nos vetores Annex A, N=5 decodificou os mesmos 9.260 quadros que B1 com PCM idêntico. A codificação divergiu de B1 em 7.896 dos 8.276 quadros. Em oito entradas de fala licenciada, os dois braços decodificaram integralmente os 32.568 quadros do encoder ITU com PCM idêntico entre eles. O decoder ITU aceitou todo o bitstream N=5, que divergiu de B1 em 32.247 quadros.
+
+O ViSQOL avaliou 24 clipes em cada condição, com 28.914 quadros por condição, usando o mesmo decoder B1 em ambos os braços. A condição ruidosa ficou entre 19,99989 e 20,00012 dB de SNR, com zero amostras clipadas. A tabela compara N=5 com B1. A margem exige limite inferior unilateral de 95% de pelo menos −0,10 MOS-LQO em cada célula.
+
+| Idioma | Condição | Locutores | Média pareada | Limite inferior de 95% | Gate |
+|---|---|---:|---:|---:|---|
+| EN | Limpa | 12 | −0,0993 | −0,1434 | Reprovou |
+| EN | Ruído a 20 dB | 12 | +0,0481 | +0,0078 | Passou |
+| PT | Limpa | 10 | −0,1262 | −0,1741 | Reprovou |
+| PT | Ruído a 20 dB | 10 | +0,0225 | −0,0064 | Passou |
+
+Nenhum clipe teve delta menor que −0,30. **Decisão.** N=5 permanece experimental e reprova para promoção no protocolo atual pela margem ViSQOL em fala limpa nos dois idiomas. A interoperabilidade passou no conjunto ensaiado. A conclusão de promoção se apoia no protocolo perceptual. CPU, frequência de fallback e escuta controlada ainda não foram medidas para N=5. [Métricas e hashes](evidence/exp-096-perceptual-gate.zip)

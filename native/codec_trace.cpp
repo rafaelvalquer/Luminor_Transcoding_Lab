@@ -540,6 +540,9 @@ int main(int argc, char** argv) {
         out.exceptions(std::ios::badbit | std::ios::failbit);
         std::ofstream states;
         if (has_states) {
+            // Creating the trace can make a previously dangling output link resolve.
+            if (real && paths_alias(argv[first + 1], argv[first + 2]))
+                throw std::runtime_error("Input, trace and state paths must be distinct");
             states.exceptions(std::ios::badbit | std::ios::failbit);
             states.open(argv[first + 2], std::ios::binary | std::ios::trunc);
         }

@@ -43,7 +43,7 @@ jobs:
           python3 tools/compiler_matrix.py --work-dir build/ci --jobs 2 --variant o3
           --cc ${{ matrix.cc }} --cxx ${{ matrix.cxx }}
           --family baseline --family fixed-wrap --family adaptive-interp-avx2 --family pulse-pairs-fused --family pulse-pairs-indexed-target
-          --family pulse-pairs-bounded --family decoder-batch-scalar --family decoder-batch-avx2
+          --family pulse-pairs-bounded --family pulse-pairs-global-seed --family decoder-batch-scalar --family decoder-batch-avx2
           --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
           --family fixed-g1-rcm --family postfilter-residual-avx2 --family postfilter-residual-avx2-pairs
           --family fixed-wrap-decoder-pairs --family pulse-pairs-fused-decoder-persistent-residual
@@ -136,7 +136,7 @@ jobs:
         run: >-
           python tools/compiler_matrix.py --work-dir build/ci --jobs 2 --variant o3
           --family baseline --family fixed-wrap --family adaptive-interp-avx2 --family pulse-pairs-fused --family pulse-pairs-indexed-target
-          --family pulse-pairs-bounded --family decoder-batch-scalar --family decoder-batch-avx2
+          --family pulse-pairs-bounded --family pulse-pairs-global-seed --family decoder-batch-scalar --family decoder-batch-avx2
           --family decoder-batch-avx2-pairs --family decoder-batch-avx2-persistent
           --family fixed-g1-rcm --family postfilter-residual-avx2 --family postfilter-residual-avx2-pairs
           --family fixed-wrap-decoder-pairs --family pulse-pairs-indexed-target-decoder-persistent-residual

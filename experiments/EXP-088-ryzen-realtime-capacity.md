@@ -20,4 +20,18 @@ As 30 execuções completaram. Nenhuma das cinco cargas satisfez o critério de 
 | 9.000 | 78,75% → 75,53% | 82,95% → 78,46% | 2.162.056 / 344.000 |
 | 10.000 | 87,32% → 84,71% | 89,18% → 86,87% | 2.740.932 / 6.794.748 |
 
-O P99,9 variou entre 23,3 e 415,0 ms em B1 e 18,2 e 210,0 ms em C4. A latência de cauda e os atrasos variaram também entre rodadas da mesma carga. A triagem PCMA não disparou a confirmação de 30 minutos. O experimento PCMU segue em execução. [Manifesto e métricas dos 30 ensaios PCMA](evidence/exp-088-ryzen-pcma.zip)
+O P99,9 variou entre 23,3 e 415,0 ms em B1 e 18,2 e 210,0 ms em C4. A latência de cauda e os atrasos variaram também entre rodadas da mesma carga. A triagem PCMA não disparou a confirmação de 30 minutos. [Manifesto e métricas dos 30 ensaios PCMA](evidence/exp-088-ryzen-pcma.zip)
+
+## Etapa PCMU
+
+As 30 execuções usaram a mesma voz, binários, afinidade, ordem dos pares e limites do PCMA. A maior retomada reutilizou 26 ensaios completos. Nenhuma carga obteve zero perda, zero atraso e até 85% de CPU por worker em todos os ensaios de qualquer braço. Os 10 pares com entrega completa tiveram checksums iguais.
+
+| Chamadas | CPU média dos workers, mediana B1 → C4 | CPU do worker mais ocupado, mediana B1 → C4 | Pacotes atrasados B1 / C4 | Pacotes faltantes B1 / C4 |
+|---:|---:|---:|---:|---:|
+| 6.000 | 51,64% → 50,67% | 52,55% → 51,20% | 79.216 / 49.544 | 0 / 0 |
+| 7.000 | 61,93% → 57,95% | 68,18% → 61,89% | 3.188.458 / 773.002 | 0 / 0 |
+| 8.000 | 70,89% → 68,68% | 75,62% → 73,10% | 2.281.564 / 1.062.144 | 0 / 0 |
+| 9.000 | 81,12% → 77,41% | 88,56% → 81,94% | 18.374.602 / 4.768.802 | 15.140 / 57.862 |
+| 10.000 | 88,20% → 85,50% | 92,71% → 88,81% | 30.151.618 / 15.186.120 | 157.204 / 0 |
+
+O P99,9 variou de 5,5 a 3.510,0 ms em B1 e de 4,5 a 1.490,0 ms em C4. A perda apareceu em cinco pares, com diferença entre braços e repetições. Em 6.000 chamadas, os dois braços ficaram abaixo do teto de CPU e entregaram todos os pacotes, mas tiveram violações de prazo. As três repetições impedem declarar capacidade sustentável ou disparar a confirmação de 30 minutos. O contraste de escalonamento do EXP-095 usa o mesmo executável para testar o deslocamento das fases em 6.000 chamadas. [Métricas dos 30 ensaios PCMU](evidence/exp-088-ryzen-pcmu.zip) · [EXP-095](EXP-095-worker-phase-offsets.md)

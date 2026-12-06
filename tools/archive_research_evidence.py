@@ -9,6 +9,11 @@ from pathlib import Path
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
+if __package__:
+    from .measure_research import compiler_trial_order
+else:
+    from measure_research import compiler_trial_order
+
 
 CONFIG_FIELDS = (
     "calls workers seconds warmup ptime batch seed wav_spread checksum telemetry "
@@ -88,13 +93,13 @@ def scheduler_metrics(raw):
     }
 
 
-def trial_record(directory, repeat, case, position, provenance, binaries):
+def trial_record(directory, repeat, case, position, provenance, binary, csv_row):
     raw = read_json(directory / f"{repeat:02}-{case}.json")
     if (raw["repeat"], raw["preset_name"], raw["commit"]) != (repeat, case, provenance["commit"]):
         raise ValueError("Trial does not match the CSV and source manifest")
     build_sha = hex_string(raw["build_sha256"], r"[0-9a-f]{64}", "binary SHA-256")
-    if build_sha not in binaries:
-        raise ValueError("Trial binary does not appear in the manifest")
+    if build_sha != binary:
+        raise ValueError(f"Trial binary does not match the manifest for {case}")
     if raw.get("dataset_sha256") != provenance.get("dataset_sha256"):
         raise ValueError("Trial dataset does not match the source manifest")
     config = numbers(raw["config"], CONFIG_FIELDS)
@@ -103,20 +108,29 @@ def trial_record(directory, repeat, case, position, provenance, binaries):
         if value not in choices:
             raise ValueError(f"Unsupported value in {field}")
         config[field] = value
+    metrics = trial_metrics(raw["metrics"])
+    for field, csv_value in csv_row.items():
+        if field in metrics and field != "workers":
+            value = None if csv_value == "" else json.loads(csv_value)
+            if value != metrics[field]:
+                raise ValueError(f"CSV and trial disagree on {field}")
+    for field in ("calls", "workers"):
+        if field in csv_row and config[field] != int(csv_row[field]):
+            raise ValueError(f"CSV and trial disagree on {field}")
     result = {"repeat": repeat, "position": position, "case": case, "build_sha256": build_sha,
-              "config": config, "metrics": trial_metrics(raw["metrics"])}
+              "config": config, "metrics": metrics}
     if "linux_scheduler" in raw:
         result["linux_scheduler"] = scheduler_metrics(raw["linux_scheduler"])
     return result
 
 
-def read_segment(directory, cases):
+def read_segment(directory, targets):
     manifest = read_json(directory / "manifest.json")
     if manifest["group"] != "compiler":
         raise ValueError("Only compiler comparisons can be exported")
     provenance = {
         "commit": hex_string(manifest["commit"], r"[0-9a-f]{40}", "commit"),
-        "clean_tree": manifest["workspace_changes"] == "",
+        "clean_tree": manifest["workspace_changes"] in ("", False, []),
         **numbers(manifest, ("seed",)),
     }
     for field in ("snapshot_sha256", "patch_sha256"):
@@ -126,33 +140,67 @@ def read_segment(directory, cases):
         if source in manifest:
             provenance[source + "_sha256"] = hex_string(
                 manifest[source]["sha256"], r"[0-9a-f]{64}", source)
-    binaries = set(manifest["binaries"].values())
+    binaries = {case: hex_string(manifest["binaries"][target], r"[0-9a-f]{64}", "binary SHA-256")
+                for case, target in targets.items()}
+    cases = set(targets)
+    plan = manifest.get("trial_order")
+    remaining = set()
+    if plan:
+        initial = plan["initial"]
+        pattern = plan["pattern"]
+        start = plan["start_repetition"]
+        rounds = plan["repeat"]
+        if (set(initial) != cases or len(initial) != len(cases)
+                or pattern not in ("alternating", "balanced")
+                or type(start) is not int or type(rounds) is not int or min(start, rounds) < 1):
+            raise ValueError("Invalid trial order in the manifest")
+        remaining.update(range(start, start + rounds))
+        plan = {"initial": initial, "pattern": pattern, "start_repetition": start, "repeat": rounds}
     trials = []
     omitted = []
+    previous = 0
     with (directory / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         groups = groupby(csv.DictReader(stream), key=lambda row: int(row["repetition"]))
         for repeat, group in groups:
-            sequence = [row["case"] for row in group]
+            rows = list(group)
+            sequence = [row["case"] for row in rows]
+            if repeat <= previous or (plan and repeat not in remaining):
+                raise ValueError("Unexpected round in CSV")
+            previous = repeat
             if not set(sequence) <= cases or len(sequence) != len(set(sequence)):
                 raise ValueError("Unexpected or duplicate case in a round")
+            if plan and sequence != compiler_trial_order(initial, repeat, pattern)[:len(sequence)]:
+                raise ValueError(f"CSV does not follow the trial order in round {repeat}")
+            remaining.discard(repeat)
             if set(sequence) != cases:
                 omitted.append(repeat)
                 continue
-            trials.extend(trial_record(directory, repeat, case, position, provenance, binaries)
-                          for position, case in enumerate(sequence, 1))
-    return provenance, trials, omitted
+            for position, row in enumerate(rows, 1):
+                case = row["case"]
+                trials.append(trial_record(directory, repeat, case, position, provenance, binaries[case], row))
+    return provenance, plan, trials, omitted + sorted(remaining)
 
 
-def export(directories, cases):
+def export(directories, targets, expected_rounds=None):
     reference = None
     trials = {}
     omitted = set()
     binaries = {}
+    configs = {}
+    common = None
+    plans = []
+    order = None
     for directory in directories:
-        provenance, records, incomplete = read_segment(directory, cases)
+        provenance, plan, records, incomplete = read_segment(directory, targets)
         if reference is not None and reference != provenance:
             raise ValueError("Segments use different source, corpus or seed")
         reference = provenance
+        if plan:
+            plans.append(plan)
+            signature = (plan["pattern"], plan["initial"])
+            if order is not None and order != signature:
+                raise ValueError("Trial order changed across segments")
+            order = signature
         omitted.update(incomplete)
         for record in records:
             key = (record["repeat"], record["position"])
@@ -162,24 +210,49 @@ def export(directories, cases):
             binary = record["build_sha256"]
             if binaries.setdefault(case, binary) != binary:
                 raise ValueError(f"Binary changed across trials for {case}")
+            config = record["config"]
+            if configs.setdefault(case, config) != config:
+                raise ValueError(f"Configuration changed across trials for {case}")
+            metrics = record["metrics"]
+            fingerprint = metrics["corpus_fnv1a64"]
+            affinity = tuple((worker["pinned"], worker["cpu_id"]) for worker in metrics["workers"])
+            if common is not None and common != (fingerprint, affinity):
+                raise ValueError("Corpus fingerprint or CPU assignment changed across trials")
+            common = (fingerprint, affinity)
             trials[key] = record
     if not trials:
         raise ValueError("No complete rounds")
+    completed = {key[0] for key in trials}
+    if expected_rounds is not None:
+        if len(plans) != len(directories) or completed != set(range(1, expected_rounds + 1)):
+            raise ValueError("Evidence does not cover every planned round")
+        reference_config = next(iter(configs.values()))
+        if any(config != reference_config for config in configs.values()):
+            raise ValueError("Cases use different comparison settings")
     return {"schema": 1, "provenance": reference, "binaries": binaries,
+            "plans": plans,
             "trials": [trials[key] for key in sorted(trials)],
-            "incomplete_rounds": sorted(omitted - {key[0] for key in trials})}
+            "incomplete_rounds": sorted(omitted - completed)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("segments", type=Path, nargs="+", help="Run directories with manifest and metrics CSV")
-    parser.add_argument("--case", action="append", required=True, help="Public preset name, repeat for every arm")
+    parser.add_argument("--case", action="append", required=True,
+                        help="Public preset name, optionally preset=executable, repeat for every arm")
+    parser.add_argument("--expected-rounds", type=int, help="Require a recorded plan and complete rounds 1 to N")
     parser.add_argument("--output", type=Path, required=True, help="New output ZIP")
     args = parser.parse_args()
-    if len(set(args.case)) < 2 or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*", case) for case in args.case):
-        parser.error("Supply at least two valid public preset names")
+    targets = {}
+    for entry in args.case:
+        case, _, target = entry.partition("=")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", case) or case in targets:
+            parser.error("Supply distinct public preset names")
+        targets[case] = target or f"lab-{case.removesuffix('-control')}"
+    if len(targets) < 2 or (args.expected_rounds is not None and args.expected_rounds < 1):
+        parser.error("Supply at least two presets and a positive expected round count when specified")
     try:
-        evidence = export(args.segments, set(args.case))
+        evidence = export(args.segments, targets, args.expected_rounds)
         with ZipFile(args.output, "x", compression=ZIP_DEFLATED) as archive:
             archive.writestr("trials.json", json.dumps(evidence, indent=2, allow_nan=False) + "\n")
     except (OSError, ValueError, KeyError) as error:

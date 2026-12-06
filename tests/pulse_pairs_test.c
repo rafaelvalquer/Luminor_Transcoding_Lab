@@ -44,6 +44,11 @@ static int same_winner(LumPulseWinner actual, LumPulseWinner expected)
            actual.row == expected.row && actual.column == expected.column;
 }
 
+static LumPulseWinner merge_winner(LumPulseWinner global, LumPulseWinner local)
+{
+    return (int64_t)global.energy * local.square > (int64_t)local.energy * global.square ? local : global;
+}
+
 __attribute__((target("avx2")))
 static LumPulseWinner count_pruned_rows(const int16_t row_corr[8], const int16_t col_corr[8],
                                        const int32_t row_energy[8], const int32_t col_energy[8],
@@ -51,7 +56,58 @@ static LumPulseWinner count_pruned_rows(const int16_t row_corr[8], const int16_t
                                        const LumPulseRange phi_ranges[8], unsigned *rows_pruned)
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, track, track + 1,
-                                  best, 0, phi_ranges, rows_pruned, 0);
+                                  best, 0, phi_ranges, rows_pruned, 0, 0, 0);
+}
+
+static int check_seed_edges(void)
+{
+    static const struct {
+        const char *name;
+        int16_t first_correlation, remaining_correlation;
+        int32_t last_phi;
+        LumPulseWinner global;
+        unsigned seeded, replays, extra_candidates;
+    } cases[] = {
+        {"strict tie with global", 10, 10, 0, {100, 10, 39, 39}, 1, 0, 0},
+        {"earliest new winner", 10, 10, 0, {81, 10, 39, 39}, 1, 0, 0},
+        {"zero incumbent energy", 10, 10, 0, {100, 0, 39, 39}, 0, 0, 0},
+        {"negative incumbent energy", 10, 10, 0, {100, -10, 39, 39}, 0, 0, 0},
+        {"uninitialized incumbent", 10, 10, 0, {-1, 1, 39, 39}, 0, 0, 0},
+        {"negative late energy must restore local order", 0, 0, -11, {100, 10, 39, 39}, 1, 1, 0},
+        {"zero energy after provisional improvement", 11, 0, -10, {100, 10, 39, 39}, 1, 1, 8},
+        {"wrapped negative energy after provisional improvement", 11, 0, INT32_MAX,
+            {100, 10, 39, 39}, 1, 1, 8},
+    };
+    const LumPulseWinner start = {-1, 1, 39, 39};
+    for (unsigned test = 0; test < sizeof(cases) / sizeof(cases[0]); ++test) {
+        int16_t row_corr[8], col_corr[8] = {0};
+        int32_t row_energy[8], col_energy[8] = {0};
+        int32_t phi[40][40] = {{0}}, blocks[2][8][8];
+        for (int row = 0; row < 8; ++row) {
+            row_corr[row] = row == 0 ? cases[test].first_correlation : cases[test].remaining_correlation;
+            row_energy[row] = 10;
+        }
+        phi[35][36] = cases[test].last_phi;
+        lum_pack_pulse_tracks(phi, blocks);
+        const LumPulseWinner local = reference(row_corr, col_corr, row_energy, col_energy, phi, 0, start);
+        const LumPulseWinner global = cases[test].global;
+        LumPulseSeedCounts counts = {0}, control_counts = {0};
+        const LumPulseWinner actual = lum_pulse_pairs_seeded_avx2(row_corr, col_corr, row_energy, col_energy,
+                                                                 blocks[0], 0, 1, start, &global, &counts);
+        const LumPulseWinner control = lum_pulse_pairs_seeded_avx2(row_corr, col_corr, row_energy, col_energy,
+                                                                  blocks[0], 0, 1, start, 0, &control_counts);
+        if (!same_winner(control, local) ||
+            !same_winner(merge_winner(global, actual), merge_winner(global, local)) ||
+            ((!cases[test].seeded || cases[test].replays) && !same_winner(actual, local)) ||
+            counts.passes != 1 || counts.seeded != cases[test].seeded || counts.replays != cases[test].replays ||
+            (test == 0 && counts.scalar_candidates != 0) ||
+            (cases[test].replays &&
+             counts.scalar_candidates != control_counts.scalar_candidates + cases[test].extra_candidates)) {
+            fprintf(stderr, "Global seed differs from the sequential reference on %s\n", cases[test].name);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static int check_gram_certificate(void)
@@ -184,7 +240,7 @@ int main(void)
         puts("SKIP AVX2 unavailable");
         return 0;
     }
-    if (!check_gram_certificate() || !check_pass_bound() || !check_bound_edges()) return 1;
+    if (!check_seed_edges() || !check_gram_certificate() || !check_pass_bound() || !check_bound_edges()) return 1;
     unsigned rows_pruned = 0;
     uint32_t random = 174, target_random = 287;
     for (int trial = 0; trial < 4096; ++trial) {
@@ -250,6 +306,13 @@ int main(void)
                                                                   blocks[track], track, track + 1, start, positive);
             if (!same_winner(gram, expected)) {
                 fprintf(stderr, "Gram-positive pair search mismatch in trial %d, track %d\n", trial, track);
+                return 1;
+            }
+            const LumPulseWinner global = {INT32_C(1000003) * (trial % 997), trial % 101 - 10, 39, 39};
+            const LumPulseWinner seeded = lum_pulse_pairs_seeded_avx2(row_corr, col_corr, row_energy, col_energy,
+                                                                    blocks[track], track, track + 1, start, &global, 0);
+            if (!same_winner(merge_winner(global, seeded), merge_winner(global, expected))) {
+                fprintf(stderr, "Global-seeded pair search mismatch in trial %d, track %d\n", trial, track);
                 return 1;
             }
         }

@@ -1,0 +1,21 @@
+# EXP-106 · Incumbente global na busca de pulsos por pares
+
+A família experimental `pulse-pairs-global-seed` reutiliza o incumbente global das quatro passagens de Pulse Pairs Fused. Nas passagens seguintes à primeira, inicializa o filtro AVX2 com o quadrado de correlação e a energia do melhor candidato já escolhido. O filtro compara as energias reais das oito colunas de cada linha. A preparação de Phi e a escolha inicial dos dois pulsos são as mesmas de Fused. [Medição da frequência de passagens perdedoras no EXP-092](EXP-092-whole-pass-bound.md)
+
+## Equivalência
+
+O filtro usa o incumbente global apenas se seu quadrado é não negativo e sua energia é estritamente positiva. Uma linha é elegível se suas oito energias finais, interpretadas como int32 após as somas modulares, forem estritamente positivas. Com denominadores positivos, o comparador estrito `Eg*S > E*Sg` induz uma ordem pela razão. Um candidato descartado pelo filtro de uma linha perde ou empata contra o incumbente daquela linha e contra os incumbentes posteriores. Os candidatos sobreviventes mantêm a ordem original. Se houver melhora sobre o global, as duas buscas escolhem o primeiro candidato com a melhor razão. Se houver apenas empate ou perda, a fusão global preserva as posições anteriores.
+
+O teste de positividade já existe no kernel Fused. Caso uma linha falhe depois da inicialização global, o kernel abandona a busca provisória e reinicia no primeiro candidato com o incumbente local original `(-1, 1)`. As entradas locais são somente leitura durante a busca. A implementação usa o mesmo laço e efetua no máximo uma repetição por passagem. O caminho retomado conserva o comparador sequencial para energias nulas ou negativas, incluindo valores produzidos por wrap. O estado global do encoder só é atualizado após o retorno do kernel.
+
+Quando uma passagem conserva o seed, o resultado local é ignorado pela fusão estrita. Os índices locais usados como valores iniciais na passagem seguinte só poderiam vazar na ausência de um vencedor local. Nesse caso, o quadrado local permanece −1 e a energia 1, e o par inicial perde para todo global positivo com quadrado não negativo. Se uma passagem posterior promover um candidato de energia não positiva, ela promove índices realmente selecionados após o replay. Isso restabelece os índices locais antes de qualquer uso desses valores com o global não positivo.
+
+## Contraste e falsificação
+
+O EXP-092 observou aproximadamente duas passagens que não venceram o global por subquadro de voz. Cada uma oferece oito visitas escalares na primeira linha de Fused quando as energias são positivas. O seed elimina essas visitas e as demais visitas escalares da passagem se nenhuma coluna superar o incumbente. A busca continua lendo Phi e calculando o filtro por linha. A economia esperada vem dos candidatos escalares e dos stores usados para examiná-los. A seleção do seed, os desvios e um replay eventual entram no custo real do encoder.
+
+1. Execute o oráculo `pulse-pairs-test` e o trace com `tools/compiler_matrix.py --family pulse-pairs-fused --family pulse-pairs-global-seed --variant o3 --variant lto --variant native-lto`. Confira PCM, payload e estado em relação a bcg729. O oráculo usa uma varredura sequencial independente, inclui o desempate com o seed e exige replay do começo após falha na última linha com melhora provisória.
+2. Em build separada com `-DLAB_RESEARCH_PULSE_SEED_COUNT=ON`, compare os dois adaptadores Annex A e os corpora de voz congelados. Registre passagens, passagens inicializadas com o global, replays e visitas ao laço escalar. A contagem inclui o trabalho das tentativas abandonadas. Confira o bitstream de cada braço e arquive o relatório por corpus.
+3. Com contadores desligados, compare Fused e Global Seed com flags, voz, afinidade e ordem pareada comuns. Registre os custos de encode e bidirecional e o contraste contra B1 por host. Uma falha de equivalência, visitas escalares que não caem em voz real ou ausência de redução de CPU frente a Fused encerra a hipótese nesta configuração.
+
+**Estado.** Geração das fontes e verificação estática concluídas. Um modelo independente de quatro passagens checou 16.384 passagens, incluindo 8.714 com energia não positiva, com o mesmo vencedor global. Os testes executáveis e a triagem de desempenho seguem pendentes.

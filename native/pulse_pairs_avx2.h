@@ -10,6 +10,10 @@ typedef struct {
 } LumPulseWinner;
 
 typedef struct {
+    uint64_t passes, seeded, replays, scalar_candidates;
+} LumPulseSeedCounts;
+
+typedef struct {
     int32_t low, high;
 } LumPulseRange;
 
@@ -77,8 +81,16 @@ static inline LumPulseWinner lum_pulse_pairs_search(const int16_t row_corr[8], c
                                                    const int32_t block[8][8], int row_start, int col_start,
                                                    LumPulseWinner best, int use_first_contender,
                                                    const LumPulseRange phi_ranges[8], unsigned *rows_pruned,
-                                                   int positive_energies)
+                                                   int positive_energies, const LumPulseWinner *seed,
+                                                   LumPulseSeedCounts *seed_counts)
 {
+    const LumPulseWinner unseeded = best;
+    int seeded = seed && seed->energy > 0 && seed->square >= 0;
+    if (seeded) best = *seed;
+    if (seed_counts) {
+        ++seed_counts->passes;
+        seed_counts->seeded += seeded;
+    }
     LumPulseRange corr_range = {INT32_MAX, INT32_MIN};
     LumPulseRange energy_range = {INT32_MAX, INT32_MIN};
     if (phi_ranges) {
@@ -117,6 +129,14 @@ static inline LumPulseWinner lum_pulse_pairs_search(const int16_t row_corr[8], c
             const __m256i comparisons = _mm256_blend_epi32(even, odd, 0xaa);
             contenders = (unsigned)_mm256_movemask_ps(_mm256_castsi256_ps(comparisons));
             if (!contenders) continue;
+        } else if (seeded) {
+            /* A nonpositive denominator invalidates the ratio order. Replay
+             * all rows in the original order with the original incumbent. */
+            best = unseeded;
+            seeded = 0;
+            if (seed_counts) ++seed_counts->replays;
+            row = -1;
+            continue;
         }
 
         if (use_first_contender && filtered) {
@@ -135,6 +155,7 @@ static inline LumPulseWinner lum_pulse_pairs_search(const int16_t row_corr[8], c
         int32_t square_values[8], energy_values[8];
         _mm256_storeu_si256((__m256i *)square_values, squares);
         _mm256_storeu_si256((__m256i *)energy_values, energy);
+        if (seed_counts) seed_counts->scalar_candidates += __builtin_popcount(contenders);
         while (contenders) {
             const int column = __builtin_ctz(contenders);
             contenders &= contenders - 1;
@@ -156,7 +177,18 @@ static inline LumPulseWinner lum_pulse_pairs_avx2(const int16_t row_corr[8], con
                                                  LumPulseWinner best, int use_first_contender)
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                  best, use_first_contender, 0, 0, 0);
+                                  best, use_first_contender, 0, 0, 0, 0, 0);
+}
+
+/* A seed represents the already selected global winner. The caller must
+ * merge the returned value into that same winner with a strict comparison. */
+__attribute__((target("avx2")))
+static inline LumPulseWinner lum_pulse_pairs_seeded_avx2(const int16_t row_corr[8], const int16_t col_corr[8],
+    const int32_t row_energy[8], const int32_t col_energy[8], const int32_t block[8][8],
+    int row_start, int col_start, LumPulseWinner best, const LumPulseWinner *seed, LumPulseSeedCounts *counts)
+{
+    return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
+                                  best, 0, 0, 0, 0, seed, counts);
 }
 
 /* The caller certifies every candidate and incumbent energy before entering
@@ -168,7 +200,7 @@ static inline LumPulseWinner lum_pulse_pairs_gram_avx2(const int16_t row_corr[8]
 {
     if (positive_energies) {
         return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                      best, 0, 0, 0, 1);
+                                      best, 0, 0, 0, 1, 0, 0);
     }
     return lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start, best, 0);
 }
@@ -180,7 +212,7 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_avx2(const int16_t row_corr
                                                          LumPulseWinner best, const LumPulseRange phi_ranges[8])
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                  best, 0, phi_ranges, 0, 0);
+                                  best, 0, phi_ranges, 0, 0, 0, 0);
 }
 
 #ifdef LUM_PULSE_BOUNDS_COUNTER
@@ -190,7 +222,7 @@ static inline LumPulseWinner lum_pulse_pairs_bounded_count_avx2(const int16_t ro
     LumPulseWinner best, const LumPulseRange phi_ranges[8], unsigned *pruned)
 {
     return lum_pulse_pairs_search(row_corr, col_corr, row_energy, col_energy, block, row_start, col_start,
-                                  best, 0, phi_ranges, pruned, 0);
+                                  best, 0, phi_ranges, pruned, 0, 0, 0);
 }
 #endif
 

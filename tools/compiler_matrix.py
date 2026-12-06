@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PULSE_PAIRS_FAMILIES = (
     "pulse-pairs-avx2", "pulse-pairs-fused", "pulse-pairs-direct", "pulse-pairs-sparse",
     "pulse-pairs-first", "pulse-pairs-compact", "pulse-pairs-indexed", "pulse-pairs-target",
-    "pulse-pairs-indexed-target", "pulse-pairs-bounded", "pulse-pairs-gram-positive",
+    "pulse-pairs-indexed-target", "pulse-pairs-bounded", "pulse-pairs-gram-positive", "pulse-pairs-global-seed",
 )
 PULSE_FAMILIES = ("pulse-top2", "pulse-rows", "pulse-combined", *PULSE_PAIRS_FAMILIES)
 APPROXIMATE_FAMILIES = ("fixed-g1-rcm", "fixed-g1-rcm-n2", "fixed-g1-rcm-n3", "fixed-g1-rcm-n5")
@@ -363,8 +363,9 @@ class MatrixRun:
         state_prefixes = tuple(f"{family}-" for family in state_families)
         decoder_controls = any(kind.startswith(state_prefixes) for kind, _, _ in entries)
         interpolation = any(kind.startswith(f"{ADAPTIVE_INTERP_FAMILY}-") for kind, _, _ in entries)
+        seeded_pairs = any(kind.startswith("pulse-pairs-global-seed-") for kind, _, _ in entries)
         baseline_pgo = any(pgo and kind.startswith("baseline-") for kind, _, pgo in entries)
-        capture_states = decoder_controls or interpolation or baseline_pgo
+        capture_states = decoder_controls or interpolation or seeded_pairs or baseline_pgo
         state_args = (self.output / "baseline-decoder.states",) if capture_states else ()
         self.run("trace-reference", self.executable("codec-trace-baseline"), "baseline", reference, *state_args)
         ref = reference.read_bytes()
@@ -403,7 +404,7 @@ class MatrixRun:
                                                 checks.read_text(encoding="utf-8").splitlines()
                                                 if line.startswith("PASS ")]
         state_prefixes = tuple(f"{family}-" for family in ("baseline", "fixed-wrap", ADAPTIVE_INTERP_FAMILY,
-                                                           *COMBINED_ENCODERS, *state_families))
+                                                           "pulse-pairs-global-seed", *COMBINED_ENCODERS, *state_families))
         for kind, modes, pgo in entries:
             if not pgo:
                 states = ref_states if kind.startswith(state_prefixes) else None

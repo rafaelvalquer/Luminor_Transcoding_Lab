@@ -169,6 +169,12 @@ def main():
                 if passes:
                     fields = ('offered', 'eligible', 'would_skip', 'failed_audit', 'eligible_nonwinners')
                     matches[engine]['pulse_passes'] = dict(zip(fields, map(int, passes.groups())))
+                seeded = re.search(r'^pulse_seed_passes=(\d+) pulse_seed_seeded=(\d+) '
+                                   r'pulse_seed_replays=(\d+) pulse_seed_scalar_candidates=(\d+)$',
+                                   process.stderr, re.MULTILINE)
+                if seeded:
+                    fields = ('passes', 'seeded', 'replays', 'scalar_candidates')
+                    matches[engine]['pulse_seed'] = dict(zip(fields, map(int, seeded.groups())))
                 if baseline is None:
                     baseline = actual
             report['cases'].append({

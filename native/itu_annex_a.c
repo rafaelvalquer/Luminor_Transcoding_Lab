@@ -19,6 +19,10 @@ void lum_fixed_pulse_gram_counts(uint64_t *offered, uint64_t *certified);
 #include <inttypes.h>
 #include "pulse_pass_observation.h"
 #endif
+#ifdef LUM_PULSE_SEED_COUNTER
+#include <inttypes.h>
+void lum_fixed_pulse_seed_counts(uint64_t *passes, uint64_t *seeded, uint64_t *replays, uint64_t *scalar_candidates);
+#endif
 
 enum { FRAME_SAMPLES = 80, PCM_BYTES = 160, PAYLOAD_BYTES = 10 };
 
@@ -164,6 +168,15 @@ int main(int argc, char **argv) {
                 counts.offered, counts.eligible, counts.would_skip, counts.failed_audit,
                 counts.eligible_nonwinners);
         ok = counts.failed_audit == 0;
+    }
+#endif
+#ifdef LUM_PULSE_SEED_COUNTER
+    if (ok && encoding) {
+        uint64_t passes, seeded, replays, scalar_candidates;
+        lum_fixed_pulse_seed_counts(&passes, &seeded, &replays, &scalar_candidates);
+        fprintf(stderr, "pulse_seed_passes=%" PRIu64 " pulse_seed_seeded=%" PRIu64
+                " pulse_seed_replays=%" PRIu64 " pulse_seed_scalar_candidates=%" PRIu64 "\n",
+                passes, seeded, replays, scalar_candidates);
     }
 #endif
     const int output_status = fclose(output);

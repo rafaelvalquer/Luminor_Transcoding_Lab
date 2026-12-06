@@ -516,6 +516,15 @@ def make_fixed_wrap(base, tree):
     source = '''#ifdef LUM_PULSE_PAIRS
 #include "pulse_pairs_avx2.h"
 #endif
+#ifdef LUM_PULSE_SEED_COUNTER
+static _Thread_local LumPulseSeedCounts pulse_seed_counts;
+void lum_fixed_pulse_seed_counts(uint64_t *passes, uint64_t *seeded, uint64_t *replays, uint64_t *scalar_candidates) {
+    *passes = pulse_seed_counts.passes;
+    *seeded = pulse_seed_counts.seeded;
+    *replays = pulse_seed_counts.replays;
+    *scalar_candidates = pulse_seed_counts.scalar_candidates;
+}
+#endif
 #if defined(LUM_PULSE_GRAM_POSITIVE) || defined(LUM_PULSE_PASS_COUNTER)
 #include "pulse_gram_positive.h"
 #endif
@@ -688,6 +697,20 @@ void lum_fixed_pulse_bound_counts(uint64_t *offered, uint64_t *pruned) {
 #elif defined(LUM_PULSE_GRAM_POSITIVE)
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_gram_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, positive_energies);
+#elif defined(LUM_PULSE_GLOBAL_SEED) || defined(LUM_PULSE_SEED_COUNTER)
+#ifdef LUM_PULSE_GLOBAL_SEED
+\t\t\t\tconst LumPulseWinner global = { correlationSquareMax, energyMax, m0, m1 };
+\t\t\t\tconst LumPulseWinner *seed = &global;
+#else
+\t\t\t\tconst LumPulseWinner *seed = 0;
+#endif
+#ifdef LUM_PULSE_SEED_COUNTER
+\t\t\t\tLumPulseSeedCounts *counts = &pulse_seed_counts;
+#else
+\t\t\t\tLumPulseSeedCounts *counts = 0;
+#endif
+\t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_seeded_avx2(row_corr, col_corr, row_energy, energyM1Base,
+\t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, seed, counts);
 #else
 \t\t\t\tconst LumPulseWinner best = lum_pulse_pairs_avx2(row_corr, col_corr, row_energy, energyM1Base,
 \t\t\t\t\ttrack_blocks[row_start], row_start, col_start, init, LUM_PULSE_FIRST);
